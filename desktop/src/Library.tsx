@@ -1,15 +1,48 @@
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, errorText, onAttributesChanged, onTranscribeProgress, onTranscribeStatus, type Attribute, type Recording } from "./api";
+import { api, errorText, IMPORT_DEVICE_ID, onAttributesChanged, onTranscribeProgress, onTranscribeStatus, type Attribute, type Recording } from "./api";
 import { formatBytes, formatDay, formatDuration, formatTime } from "./format";
 import { DayView, RecordingView, isoDay, recordingTitle as title, recordingWhen as when, sortAttributes } from "./Details";
+import type { ImportStatus } from "./App";
 
 interface Props {
   recordings: Recording[];
   playing: Recording | null;
   onPlay: (r: Recording) => void;
   onChanged: () => void;
+  importStatus: ImportStatus | null;
+  onImport: (paths: string[]) => void;
+  onDismissImport: () => void;
+}
+
+/** Outcome of the last import, above the list. */
+function ImportBanner({ status, onDismiss }: { status: ImportStatus; onDismiss: () => void }) {
+  if (status.busy) return <div className="notice">Importing… long files take a few seconds to convert.</div>;
+  if (status.error) {
+    return (
+      <div className="error" onClick={onDismiss}>
+        Import failed: {status.error}
+      </div>
+    );
+  }
+  const imported = status.report?.imported.length ?? 0;
+  const skipped = status.report?.skipped ?? [];
+  return (
+    <div className={skipped.length && !imported ? "error" : "notice"} onClick={onDismiss} title="Click to dismiss">
+      {imported > 0 && `Imported ${imported} recording${imported === 1 ? "" : "s"}.`}
+      {imported === 0 && skipped.length === 0 && "No audio files found."}
+      {skipped.length > 0 && (
+        <ul className="import-skips">
+          {skipped.map((s, i) => (
+            <li key={i}>
+              Skipped {s.name}: {s.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 /** What the Library shows: the list, one day, or one recording. */
@@ -36,7 +69,7 @@ function AttributeChips({ items, onOpen }: { items: Attribute[] | undefined; onO
   );
 }
 
-export function Library({ recordings, playing, onPlay, onChanged }: Props) {
+export function Library({ recordings, playing, onPlay, onChanged, importStatus, onImport, onDismissImport }: Props) {
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -141,6 +174,19 @@ export function Library({ recordings, playing, onPlay, onChanged }: Props) {
     }
   }
 
+  async function pickFiles() {
+    try {
+      const picked = await open({
+        multiple: true,
+        title: "Import recordings",
+        filters: [{ name: "Audio", extensions: await api.importExtensions() }],
+      });
+      if (picked) onImport(Array.isArray(picked) ? picked : [picked]);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
   async function deleteFromDevice(r: Recording) {
     if (!(await ask(`Delete "${title(r)}" from the device? The copy in your library is kept.`, { kind: "warning" }))) return;
     try {
@@ -192,8 +238,14 @@ export function Library({ recordings, playing, onPlay, onChanged }: Props) {
             {formatDuration(recordings.reduce((sum, r) => sum + r.durationMs, 0))} total
           </p>
         </div>
-        <input className="search" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div className="head-actions">
+          <button onClick={pickFiles} disabled={importStatus?.busy} title="Or drop audio files on the window">
+            Import…
+          </button>
+          <input className="search" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
       </header>
+      {importStatus && <ImportBanner status={importStatus} onDismiss={onDismissImport} />}
       {error && (
         <div className="error" onClick={() => setError("")}>
           {error}
@@ -202,7 +254,7 @@ export function Library({ recordings, playing, onPlay, onChanged }: Props) {
       {recordings.length === 0 && (
         <div className="empty">
           <p>No recordings yet.</p>
-          <p className="muted">Add your Cardputer under Devices and sync it.</p>
+          <p className="muted">Add your Cardputer under Devices and sync it, or drop audio files here.</p>
         </div>
       )}
       {[...groups.entries()].map(([device, days]) => (
@@ -249,7 +301,11 @@ export function Library({ recordings, playing, onPlay, onChanged }: Props) {
                         {r.createdMs > 0 ? formatTime(r.createdMs) : "time unknown"} · {formatDuration(r.durationMs)} ·{" "}
                         {formatBytes(r.size)}
                         {r.displayName && <> · on device as {r.name}</>}
-                        {!r.onDevice && <span className="tag">removed from device</span>}
+                        {r.deviceId === IMPORT_DEVICE_ID ? (
+                          <span className="tag">imported</span>
+                        ) : (
+                          !r.onDevice && <span className="tag">removed from device</span>
+                        )}
                         {!r.acked && <span className="tag warn">ack pending</span>}
                         {(() => {
                           const job = jobs.get(`${r.deviceId}/${r.id}`);

@@ -3,6 +3,7 @@
 
 pub mod agent_mcp;
 pub mod agents;
+pub mod audio_import;
 pub mod auth;
 pub mod ble;
 pub mod ble_sync;
@@ -776,6 +777,33 @@ fn rename_recording(state: State<'_, AppState>, device_id: String, id: String, n
         .map_err(err)
 }
 
+/// Imports audio files or folders (drag and drop, or the Library's Import
+/// button) into the library as recordings of the "Imported" pseudo device.
+#[tauri::command]
+async fn import_recordings(app: AppHandle, paths: Vec<String>) -> CmdResult<audio_import::ImportReport> {
+    let state = app.state::<AppState>();
+    let user = current_user(&state)?;
+    let db = state.db.clone();
+    let library = PathBuf::from(&user.library_path);
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let user_id = user.id;
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        audio_import::import_paths(&db, user_id, &library, &paths, sync::now_ms())
+    })
+    .await
+    .map_err(err)?;
+    if !report.imported.is_empty() {
+        auto_transcribe(&app, &user);
+    }
+    Ok(report)
+}
+
+/// File extensions the import picker offers.
+#[tauri::command]
+fn import_extensions() -> Vec<&'static str> {
+    audio_import::EXTENSIONS.to_vec()
+}
+
 /// Explicit delete from the device (the device must be in sync mode).
 /// The library copy is kept.
 #[tauri::command]
@@ -1248,6 +1276,8 @@ pub fn run() {
             list_recordings,
             rename_recording,
             delete_from_device,
+            import_recordings,
+            import_extensions,
             agent_settings,
             set_agent_access,
             create_agent_token,

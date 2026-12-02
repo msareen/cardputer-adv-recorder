@@ -206,7 +206,18 @@ export const api = {
     invoke<void>("rename_recording", { deviceId, id, name }),
   deleteFromDevice: (deviceId: string, id: string) =>
     invoke<void>("delete_from_device", { deviceId, id }),
+  /** Files or folders; each file becomes a WAV under the "Imported" device. */
+  importRecordings: (paths: string[]) => invoke<ImportReport>("import_recordings", { paths }),
+  importExtensions: () => invoke<string[]>("import_extensions"),
 };
+
+/** Recordings imported from files belong to this pseudo device. */
+export const IMPORT_DEVICE_ID = "import";
+
+export interface ImportReport {
+  imported: Recording[];
+  skipped: { name: string; reason: string }[];
+}
 
 export function onSyncProgress(handler: (p: SyncProgress) => void): Promise<UnlistenFn> {
   return listen<SyncProgress>("sync-progress", (e) => handler(e.payload));

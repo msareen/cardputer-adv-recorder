@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   api,
   errorText,
@@ -10,6 +11,7 @@ import {
   type BleEstimate,
   onSyncStarted,
   type Device,
+  type ImportReport,
   type Recording,
   type SyncEvent,
   type SyncReport,
@@ -22,6 +24,13 @@ import { Settings } from "./Settings";
 import "./App.css";
 
 type Page = "library" | "devices" | "settings";
+
+/** An import of dropped or picked files: running, or its outcome. */
+export interface ImportStatus {
+  busy: boolean;
+  report?: ImportReport;
+  error?: string;
+}
 
 function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
@@ -36,6 +45,8 @@ function App() {
   >({});
   const [present, setPresent] = useState<Set<string>>(new Set());
   const [estimates, setEstimates] = useState<Record<string, BleEstimate | undefined>>({});
+  const [dragging, setDragging] = useState(false);
+  const [importStatus, setImportStatus] = useState<ImportStatus | null>(null);
 
   useEffect(() => {
     api.session().then(setUser);
@@ -97,6 +108,38 @@ function App() {
     };
   }, [refresh]);
 
+  const importPaths = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0) return;
+      setPage("library");
+      setImportStatus({ busy: true });
+      try {
+        setImportStatus({ busy: false, report: await api.importRecordings(paths) });
+      } catch (e) {
+        setImportStatus({ busy: false, error: errorText(e) });
+      }
+      refresh();
+    },
+    [refresh],
+  );
+
+  // Audio files dropped anywhere on the window are imported into the library.
+  useEffect(() => {
+    if (!user) return;
+    const unlisten = getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === "enter" || p.type === "over") setDragging(true);
+      else if (p.type === "leave") setDragging(false);
+      else if (p.type === "drop") {
+        setDragging(false);
+        importPaths(p.paths);
+      }
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
+  }, [user, importPaths]);
+
   const sync = useCallback(async (deviceId: string, bluetooth = false) => {
     try {
       await (bluetooth ? api.syncDeviceBle(deviceId) : api.syncDevice(deviceId));
@@ -146,6 +189,9 @@ function App() {
             playing={playing}
             onPlay={(r) => setPlaying(playing?.id === r.id && playing.deviceId === r.deviceId ? null : r)}
             onChanged={refresh}
+            importStatus={importStatus}
+            onImport={importPaths}
+            onDismissImport={() => setImportStatus(null)}
           />
         )}
         {page === "devices" && (
@@ -162,6 +208,14 @@ function App() {
         )}
         {page === "settings" && <Settings user={user} onUser={setUser} />}
       </main>
+      {dragging && (
+        <div className="drop-overlay">
+          <div className="drop-box">
+            <strong>Drop to import</strong>
+            <span className="muted">WAV, MP3, M4A/MP4, AAC, OGG, FLAC, AIFF, or a folder of them</span>
+          </div>
+        </div>
+      )}
       {playing && (
         <footer className="player">
           <div className="player-title">{playing.displayName ?? playing.name}</div>
