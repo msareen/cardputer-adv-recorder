@@ -148,11 +148,15 @@ spare). What the first device runs taught us is in
 
 | Key | Action |
 | --- | --- |
-| `R` | Start recording |
-| `S` in library | Start sync mode (after pairing) |
+| `R` or `Space` | Start recording, from any screen except rename (stops playback, closes settings or help) |
+| `T` | Open the recordings list, from any screen except rename |
+| `Enter` on home | Open the recordings list |
+| Up/Down on home (`;` / `.`) | Open the list and start moving through it (Down: newest, Up: oldest) |
+| `Esc` or Left (`,`) in the recordings list | Back to home |
+| `S` on home or in the list | Start sync mode (after pairing) |
 | `Esc` in sync mode | Stop syncing |
-| `H` in library | Open help |
-| `Enter`, `Esc`, or `R` | Stop and save a recording |
+| `H` on home or in the list | Open help |
+| `Space`, `R`, `Enter`, or `Esc` | Stop and save a recording |
 | Up/Down key positions (`;` / `.`) | Select a recording |
 | `Enter` | Play the selected recording |
 | `Enter` during playback | Pause or resume playback |
@@ -160,7 +164,8 @@ spare). What the first device runs taught us is in
 | Left/Right during playback (`,` / `/`) | Seek backward or forward by the configured seek step |
 | Up/Down during playback | Adjust volume |
 | `[` / `]` during playback | Decrease or increase playback speed |
-| Left in library (`,`) | Lock or unlock the selected recording |
+| `L` in the list | Lock or unlock the selected recording |
+| Sync icon at the right of a row (once paired) | Green when the desktop has the recording, dim while it waits |
 | Right in library (`/`) | Rename the selected recording |
 | `Delete` in library | Ask to delete the selected recording |
 | `Enter` after `Delete` | Confirm deletion |

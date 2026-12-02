@@ -250,7 +250,7 @@ label input {
 .page-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
+  align-items: center;
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -886,4 +886,129 @@ code.block {
   color: var(--accent);
   font-variant-numeric: tabular-nums;
   min-width: 44px;
+}
+
+/* Importing audio files: banner, header button, drop overlay. */
+.notice {
+  background: rgba(0, 191, 255, 0.08);
+  border: 1px solid rgba(0, 191, 255, 0.35);
+  padding: 8px 10px;
+  border-radius: 6px;
+  margin: 8px 0;
+  cursor: default;
+}
+
+.import-skips {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.head-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Buttons and the search box share one height. */
+.head-actions > button,
+.head-actions > input,
+.page-head .row > button {
+  height: 34px;
+}
+
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 18, 20, 0.82);
+  pointer-events: none;
+}
+
+.drop-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px 56px;
+  border: 2px dashed var(--accent);
+  border-radius: 14px;
+  background: var(--panel);
+  font-size: 18px;
+}
+
+.drop-box .muted {
+  font-size: 13px;
+}
+
+/* Recording with this computer's microphone */
+.rec-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--rec);
+  flex: none;
+}
+.rec-dot.pulsing {
+  animation: pulse 0.8s ease-in-out infinite alternate;
+}
+.record-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* Lines up with .page (same side padding and width) and stays in view
+   while the page scrolls. */
+.record-bar {
+  position: sticky;
+  top: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(920px - 64px);
+  margin: 16px 32px 0;
+  background: #231619;
+  border: 1px solid rgba(255, 77, 77, 0.35);
+  border-radius: 8px;
+  padding: 8px 8px 8px 14px;
+}
+.record-error {
+  max-width: calc(920px - 64px);
+  margin: 16px 32px 0;
+}
+.record-bar button {
+  height: 32px;
+}
+.record-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  min-width: 44px;
+}
+.record-meter {
+  width: 140px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+  flex: none;
+}
+.record-meter > div {
+  height: 100%;
+  background: var(--ok);
+  transition: width 80ms linear;
+}
+.record-input {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.warn-text {
+  color: #ffb3b3;
 }

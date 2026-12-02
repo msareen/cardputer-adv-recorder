@@ -1,11 +1,23 @@
 # Hardware test checklist
 
-- Cold boot and record a short clip immediately.
-- Stop and confirm the file appears in the library.
+- Cold boot: after the splash, home shows the battery (icon, %, volts, USB
+  power), recording count, unsynced count when paired, and mic mode.
+- Record a short clip immediately with `R`; saving returns home with
+  "Saved N KB". `T` shows the file in the list; `Esc` goes back home. Down on home opens
+  the list on the newest recording, Up on the oldest. Left (`,`) in the list
+  goes home; `L` locks. `Space` starts a recording and saves it like `R`.
+- Paired: each list row shows a sync icon, green for recordings the desktop
+  has and dim for the rest; after a sync the new ones turn green.
+- `R` from help, settings, the list and during playback starts a recording;
+  `T` from those opens the list; in rename both are typed as letters.
+- With the battery at or below Settings > Low battery save and unplugged,
+  `R` stays on home with "Battery N%: charge to record."; home warns in red.
+  Recording on battery near that level is saved only after about 15 s of
+  low readings, not as it starts.
 - Confirm the library shows SD free space and selected-file size/duration.
 - Open help with `H`, page through it, and return with `Enter` or `Esc`.
-- Confirm Help shows only the simplified Library, Manage, Recording,
-  Playback, and System pages.
+- Confirm Help shows the Anywhere, Recordings, Recording, Playback, and
+  System pages.
 - Play it and verify intelligible audio.
 - Pause and resume playback several times.
 - Confirm `Seek Step` offers 5, 10, 20, and 60 seconds and defaults to

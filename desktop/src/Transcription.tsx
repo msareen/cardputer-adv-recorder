@@ -28,7 +28,15 @@ export function Transcription() {
     try {
       const s = await api.setTranscribeSettings(dir, language, auto);
       setSettings(s);
-      setMessage(s.ready ? "Saved." : "Saved. Choose a model folder to start transcribing.");
+      setMessage(
+        auto && !settings?.auto
+          ? "Auto transcription on. Recordings without a transcript are being transcribed."
+          : s.ready || (auto && !s.modelDir)
+            ? "Saved."
+            : "Saved. Choose a model folder to start transcribing.",
+      );
+      // With no model chosen, turning auto on installs the built-in one.
+      if (auto && !s.ready && !s.modelDir) setTimeout(() => api.transcribeSettings().then(setSettings, () => {}), 3000);
     } catch (e) {
       setError(errorText(e));
     }
@@ -51,7 +59,7 @@ export function Transcription() {
       const s = await api.downloadDefaultModel();
       setSettings(s);
       setModelDir(s.modelDir);
-      setMessage("Model ready. New recordings will be transcribed after each sync.");
+      setMessage("Model ready. New recordings will be transcribed as soon as they arrive.");
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -111,8 +119,12 @@ export function Transcription() {
       <label className="toggle">
         <input type="checkbox" checked={settings.auto} onChange={(e) => save(e.target.checked)} />
         <span>
-          <b>Transcribe new recordings automatically</b>
-          <span className="muted small">As soon as a sync brings a recording in, it gets a transcript.</span>
+          <b>Auto transcribe</b>
+          <span className="muted small">
+            Every recording gets a transcript as soon as it is synced, imported or recorded here. Turning this on
+            also transcribes recordings that have none yet. Uses the built-in model (Whisper tiny.en) when no other
+            is chosen.
+          </span>
         </span>
       </label>
       <div className="row">

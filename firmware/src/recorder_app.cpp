@@ -72,7 +72,7 @@ void RecorderApp::update()
         serviceSync();
     } else if (state_ == State::kPairing) {
         servicePairing();
-    } else if (state_ == State::kBrowsing) {
+    } else if (state_ == State::kBrowsing || state_ == State::kHome) {
         serviceAutoSync();
     }
 
@@ -113,6 +113,13 @@ void RecorderApp::handleInput(const InputEvent& event)
     }
     if (state_ == State::kPairing) {
         handlePairingInput(event);
+        return;
+    }
+    if (handleGlobalKeys(event)) {
+        return;
+    }
+    if (state_ == State::kHome) {
+        handleHomeInput(event);
         return;
     }
     if (state_ == State::kSettings) {
@@ -157,10 +164,9 @@ void RecorderApp::handleInput(const InputEvent& event)
     if (state_ == State::kError) {
         if (event.confirm) {
             if (storage_.remount()) {
-                state_ = State::kBrowsing;
                 scanFiles();
-                message_ = "Storage ready.";
-                forceRedraw_ = true;
+                refreshUnsyncedCount();
+                goHome("Storage ready.");
             }
         }
         return;
@@ -176,6 +182,11 @@ void RecorderApp::handleInput(const InputEvent& event)
     }
     if (event.help) {
         openHelp();
+        return;
+    }
+    // Esc and Left (`,`) go back home; Left no longer locks (L does).
+    if ((event.back || event.left) && !deleteConfirm_) {
+        goHome("");  // clears list messages such as "Locked ..." 
         return;
     }
     if (deleteConfirm_ && (event.back || event.up || event.down ||
@@ -198,7 +209,7 @@ void RecorderApp::handleInput(const InputEvent& event)
         selected_ = (selected_ + 1) % static_cast<int>(files_.size());
         deleteConfirm_ = false;
         forceRedraw_ = true;
-    } else if (event.left && !files_.empty()) {
+    } else if (event.lock && !files_.empty()) {
         toggleLockSelected();
     } else if (event.right && !files_.empty()) {
         beginRenameSelected();
@@ -215,6 +226,8 @@ void RecorderApp::handleInput(const InputEvent& event)
 
 void RecorderApp::openHelp()
 {
+    menuReturnState_ =
+        state_ == State::kBrowsing ? State::kBrowsing : State::kHome;
     helpPage_ = 0;
     deleteConfirm_ = false;
     deleteConfirmName_ = "";
@@ -227,7 +240,7 @@ void RecorderApp::handleHelpInput(const InputEvent& event)
 {
     constexpr std::uint8_t kHelpPageCount = 5;
     if (event.back || event.confirm || event.help) {
-        state_ = State::kBrowsing;
+        state_ = menuReturnState_;
         message_ = "Help closed.";
         forceRedraw_ = true;
         return;
@@ -251,6 +264,14 @@ void RecorderApp::updateBattery(bool force)
     }
     lastBatteryReadMs_ = now;
     battery_ = power_.readBattery();
+    if (shouldAutoSaveForLowBattery() &&
+        !power_.externalPowerLikely(battery_)) {
+        if (lowBatteryReadings_ < 255) {
+            ++lowBatteryReadings_;
+        }
+    } else {
+        lowBatteryReadings_ = 0;
+    }
     forceRedraw_ = true;
 }
 
@@ -258,6 +279,11 @@ bool RecorderApp::shouldAutoSaveForLowBattery() const
 {
     return settings_.lowBatterySavePercent > 0 && battery_.valid &&
            battery_.levelPercent <= settings_.lowBatterySavePercent;
+}
+
+bool RecorderApp::lowBatteryConfirmed() const
+{
+    return lowBatteryReadings_ >= kLowBatteryConfirmReadings;
 }
 
 void RecorderApp::setError(const String& message)

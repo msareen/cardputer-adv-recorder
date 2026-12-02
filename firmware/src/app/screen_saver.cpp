@@ -15,11 +15,12 @@ bool RecorderApp::anyInput(const InputEvent& event) const
            event.down || event.speedDown || event.speedUp ||
            event.confirm || event.back || event.fail || event.record ||
            event.deletePressed || event.settings || event.help ||
-           event.sync;
+           event.sync || event.list || event.lock;
 }
 bool RecorderApp::screenSaverAllowed() const
 {
-    return state_ == State::kBrowsing || state_ == State::kRecording ||
+    return state_ == State::kHome || state_ == State::kBrowsing ||
+           state_ == State::kRecording ||
            state_ == State::kPlaying || state_ == State::kError;
 }
 std::uint8_t RecorderApp::screenSaverModeForState() const

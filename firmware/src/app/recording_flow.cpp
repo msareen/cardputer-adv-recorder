@@ -16,6 +16,22 @@ const VoiceProcessor::Config kVoicePreset = {100.0F, 3.0F, 9.0F, 8.0F};
 
 bool RecorderApp::startRecording()
 {
+    // Refuse up front rather than record a moment and auto-save it, which
+    // looks as if R stopped the recording at once.
+    updateBattery(true);
+    const bool external = power_.externalPowerLikely(battery_);
+    Serial.printf("[RECORDER] Start: battery %d%% %d mV valid=%d external=%d "
+                  "autosave<=%u%%\n",
+                  battery_.levelPercent, battery_.voltageMv,
+                  battery_.valid ? 1 : 0, external ? 1 : 0,
+                  static_cast<unsigned>(settings_.lowBatterySavePercent));
+    if (shouldAutoSaveForLowBattery() && !external) {
+        message_ = "Battery " + String(battery_.levelPercent) +
+                   "%: charge to record.";
+        forceRedraw_ = true;
+        return false;
+    }
+    lowBatteryReadings_ = 0;
     if (!ensureAudioBuffers()) {
         setError("E9: Not enough memory. Restart.");
         return false;
@@ -31,7 +47,8 @@ bool RecorderApp::startRecording()
         return false;
     }
 
-    char path[20];
+    // "/RECDDMMYYYY_HHMM_NN.WAV" plus the terminator is 25 bytes.
+    char path[32];
     if (!chooseRecordingPath(path, sizeof(path))) {
         setError("E3: No free filename.");
         return false;
@@ -121,7 +138,9 @@ void RecorderApp::serviceRecording()
         setError("E8: Recording SD write failed.");
         return;
     }
-    if (shouldAutoSaveForLowBattery()) {
+    if (lowBatteryConfirmed()) {
+        Serial.printf("[RECORDER] Low battery auto-save: %d%% %d mV\n",
+                      battery_.levelPercent, battery_.voltageMv);
         lowBatteryAutoSave_ = true;
         message_ = "Low battery: saving...";
         stopRecording(true);
@@ -221,7 +240,7 @@ void RecorderApp::stopRecording(bool keepFile)
             Serial.println(
                 "[RECORDER] Failed to remove discarded recording.");
         }
-        state_ = keepFile ? State::kError : State::kBrowsing;
+        state_ = keepFile ? State::kError : State::kHome;
         message_ = keepFile ? "Save failed: capture drain."
                             : "Recording discarded.";
         lowBatteryAutoSave_ = false;
@@ -305,7 +324,7 @@ void RecorderApp::finishSaving(bool success, const String& detail)
                              String(static_cast<unsigned long>(
                                  saveTotalBytes_ / 1024)) +
                              " KB";
-        state_ = State::kBrowsing;
+        state_ = State::kHome;
     } else {
         Serial.printf(
             "[RECORDER] WAV save failed path=%s bytes=%lu detail=%s\n",

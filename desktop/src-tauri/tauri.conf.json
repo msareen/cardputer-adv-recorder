@@ -7,7 +7,10 @@
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist"
+    "frontendDist": "../dist",
+    "windows": {
+      "staticVCRuntime": false
+    }
   },
   "app": {
     "windows": [
@@ -30,6 +33,12 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "bundleVCRuntime": true
+    },
+    "macOS": {
+      "entitlements": "./Entitlements.plist"
+    },
     "resources": {
       "resources/models/**/*": "resources/models/"
     },

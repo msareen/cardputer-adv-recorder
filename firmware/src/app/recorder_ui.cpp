@@ -3,6 +3,25 @@
 #include "recorder/app/app_shared.h"
 
 namespace cardputer_recorder {
+namespace {
+
+// Two arrows chasing each other round a circle (radius 5), centred on
+// (cx, cy): the list's per-recording sync mark.
+template <typename Canvas>
+void drawSyncIcon(Canvas& display, int cx, int cy, std::uint16_t color)
+{
+    // Angles in degrees, clockwise from 3 o'clock (screen y points down).
+    display.drawArc(cx, cy, 5, 4, 200, 335, color);  // upper arc
+    display.drawArc(cx, cy, 5, 4, 20, 155, color);   // lower arc
+    // Arrowheads at the clockwise ends: right side pointing down, left
+    // side pointing up.
+    display.fillTriangle(cx + 2, cy - 2, cx + 7, cy - 2, cx + 5, cy + 1,
+                         color);
+    display.fillTriangle(cx - 7, cy + 2, cx - 2, cy + 2, cx - 5, cy - 1,
+                         color);
+}
+
+}  // namespace
 
 void RecorderApp::draw()
 {
@@ -40,6 +59,10 @@ void RecorderApp::draw()
     display.setCursor(8, 5);
     display.print("RECORDER");
     display.setTextFont(1);
+    // Home shows battery and sync in its body; the header repeats them
+    // on every other screen.
+    const bool headerStatus = state_ != State::kHome;
+    if (headerStatus) {
     display.setTextColor(
         battery_.valid && battery_.levelPercent <= 15
             ? TFT_RED
@@ -66,11 +89,13 @@ void RecorderApp::draw()
         display.setCursor(104, 8);
         display.print(status);
     }
+    }  // headerStatus
 
     display.setTextDatum(top_right);
     display.setTextFont(1);
     display.setTextColor(accent, panel);
     const char* pageLabel =
+        state_ == State::kHome ? "HOME" :
         state_ == State::kSyncing ? "SYNC" :
         state_ == State::kPairing ? "PAIR" :
         (state_ == State::kSettings &&
@@ -135,7 +160,7 @@ void RecorderApp::draw()
                               recordingLevel > 80 ? TFT_RED : accent);
         display.setTextColor(TFT_WHITE, background);
         display.setCursor(8, 112);
-        display.print("ENTER / R");
+        display.print("SPACE / R");
         display.setTextDatum(top_right);
         display.setTextColor(muted, background);
         display.drawString("STOP & SAVE", display.width() - 8, 112);
@@ -315,11 +340,14 @@ void RecorderApp::draw()
         display.setTextDatum(top_left);
     } else if (state_ == State::kHelp) {
         const char* titles[] = {
-            "Library", "Manage", "Recording", "Playback", "System"};
+            "Anywhere", "Recordings", "Recording", "Playback", "System"};
         const char* rows[][4] = {
-            {"R  record", "ENTER  play", "UP/DOWN  select", "S  sync"},
-            {"LEFT  lock", "RIGHT  rename", "DELETE  delete", ""},
-            {"ENTER  save", "ESC / R  save", "G0  screen saver", ""},
+            {"R / SPACE  record", "T  recordings", "S  sync (home, list)",
+             "ESC / LEFT  back home"},
+            {"ENTER  play", "L  lock", "RIGHT  rename",
+             "DELETE  delete"},
+            {"SPACE / R  save", "ENTER / ESC  save",
+             "G0  screen saver", ""},
             {"ENTER  pause", "ESC  stop", "LEFT/RIGHT seek",
              "UP/DOWN vol  [ ] speed"},
             {"Hold G0  settings", "H  help", "G0  screen saver", ""},
@@ -369,6 +397,8 @@ void RecorderApp::draw()
         display.setTextColor(accent, background);
         display.setCursor(8, 116);
         display.print("ENTER retry storage");
+    } else if (state_ == State::kHome) {
+        drawHomeScreen();
     } else if (state_ == State::kSyncing) {
         drawSyncScreen();
     } else if (state_ == State::kPairing) {
@@ -415,10 +445,20 @@ void RecorderApp::draw()
                 display.print(files_[index]);
                 display.setTextDatum(middle_right);
                 display.setTextFont(1);
+                // Once paired, a sync icon at the right: green when the
+                // desktop has this recording, dim while it waits.
+                int indexRight = display.width() - 10;
+                if (peer_.paired) {
+                    constexpr std::uint16_t good = 0x2E8A;
+                    const int cx = display.width() - 16;
+                    drawSyncIcon(display, cx, y + 7,
+                                 fileSynced(files_[index]) ? good : muted);
+                    indexRight = cx - 12;
+                }
                 display.drawString(
                     String(index + 1) + "/" +
                         String(files_.size()),
-                    display.width() - 10, y + 7);
+                    indexRight, y + 7);
                 display.setTextDatum(top_left);
             }
         }

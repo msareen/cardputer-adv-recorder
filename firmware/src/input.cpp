@@ -28,6 +28,8 @@ InputEvent InputController::poll()
 
     const auto& state = M5Cardputer.Keyboard.keysState();
     event.confirm = state.enter;
+    // Space starts a recording and stops and saves it, like R.
+    event.record = state.space;
     event.deletePressed = state.del;
     if (event.confirm) {
         event.primaryKey = '\n';
@@ -77,6 +79,17 @@ InputEvent InputController::poll()
             case 's':
             case 'S':
                 event.sync = true;
+                break;
+            case 't':
+            case 'T':
+                event.list = true;
+                break;
+            case 'l':
+            case 'L':
+                event.lock = true;
+                break;
+            case ' ':
+                event.record = true;
                 break;
             default:
                 break;

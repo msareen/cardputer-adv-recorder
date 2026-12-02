@@ -3,6 +3,7 @@
 
 pub mod agent_mcp;
 pub mod agents;
+pub mod audio_import;
 pub mod auth;
 pub mod ble;
 pub mod ble_sync;
@@ -11,6 +12,7 @@ pub mod device;
 pub mod discovery;
 pub mod identity;
 pub mod library;
+pub mod mic_record;
 pub mod model_download;
 pub mod pairing;
 pub mod protocol;
@@ -71,6 +73,8 @@ pub struct AppState {
     /// The local MCP server while it runs, or why it could not start.
     mcp: tokio::sync::Mutex<McpState>,
     transcribe: TranscribeState,
+    /// A recording from this computer's microphone in progress.
+    mic: Mutex<Option<mic_record::MicRecording>>,
 }
 
 #[derive(Default)]
@@ -185,6 +189,12 @@ fn login(app: AppHandle, state: State<'_, AppState>, username: String, password:
 async fn logout(state: State<'_, AppState>) -> CmdResult<()> {
     if let Some(p) = state.pairing.lock().await.take() {
         p.session.into_channel().disconnect().await;
+    }
+    // A recording still running is kept for the user who started it.
+    let mic = state.mic.lock().unwrap().take();
+    if let Some(rec) = mic {
+        let db = state.db.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || rec.finish(&db, true, sync::now_ms())).await;
     }
     *state.session.lock().unwrap() = None;
     *state.host.lock().unwrap() = None;
@@ -776,6 +786,80 @@ fn rename_recording(state: State<'_, AppState>, device_id: String, id: String, n
         .map_err(err)
 }
 
+/// Imports audio files or folders (drag and drop, or the Library's Import
+/// button) into the library as recordings of the "Imported" pseudo device.
+#[tauri::command]
+async fn import_recordings(app: AppHandle, paths: Vec<String>) -> CmdResult<audio_import::ImportReport> {
+    let state = app.state::<AppState>();
+    let user = current_user(&state)?;
+    let db = state.db.clone();
+    let library = PathBuf::from(&user.library_path);
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let user_id = user.id;
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        audio_import::import_paths(&db, user_id, &library, &paths, sync::now_ms())
+    })
+    .await
+    .map_err(err)?;
+    if !report.imported.is_empty() {
+        auto_transcribe(&app, &user);
+    }
+    Ok(report)
+}
+
+/// Starts recording from this computer's default microphone.
+#[tauri::command]
+async fn mic_start(state: State<'_, AppState>) -> CmdResult<mic_record::MicStatus> {
+    let user = current_user(&state)?;
+    if state.mic.lock().unwrap().is_some() {
+        return Err("Already recording.".into());
+    }
+    let library = PathBuf::from(&user.library_path);
+    let now = sync::now_ms();
+    let rec = tauri::async_runtime::spawn_blocking(move || mic_record::MicRecording::start(&library, user.id, now))
+        .await
+        .map_err(err)??;
+    let status = rec.status(sync::now_ms());
+    let mut slot = state.mic.lock().unwrap();
+    if slot.is_some() {
+        return Err("Already recording.".into());
+    }
+    *slot = Some(rec);
+    Ok(status)
+}
+
+/// Elapsed time and level of the recording in progress, or null.
+#[tauri::command]
+fn mic_status(state: State<'_, AppState>) -> Option<mic_record::MicStatus> {
+    state.mic.lock().unwrap().as_ref().map(|r| r.status(sync::now_ms()))
+}
+
+/// Stops the recording: `save` adds it to the library (returned, then
+/// transcribed like a sync), otherwise it is discarded.
+#[tauri::command]
+async fn mic_stop(app: AppHandle, save: bool) -> CmdResult<Option<RecordingRow>> {
+    let state = app.state::<AppState>();
+    let Some(rec) = state.mic.lock().unwrap().take() else {
+        return Ok(None);
+    };
+    let db = state.db.clone();
+    let row = tauri::async_runtime::spawn_blocking(move || rec.finish(&db, save, sync::now_ms()))
+        .await
+        .map_err(err)??;
+    if row.is_some() {
+        if let Ok(user) = current_user(&state) {
+            auto_transcribe(&app, &user);
+        }
+    }
+    Ok(row)
+}
+
+/// File extensions the import picker offers.
+#[tauri::command]
+fn import_extensions() -> Vec<&'static str> {
+    audio_import::EXTENSIONS.to_vec()
+}
+
 /// Explicit delete from the device (the device must be in sync mode).
 /// The library copy is kept.
 #[tauri::command]
@@ -955,7 +1039,14 @@ fn transcribe_settings(state: State<'_, AppState>) -> TranscribeSettings {
 }
 
 #[tauri::command]
-fn set_transcribe_settings(state: State<'_, AppState>, model_dir: String, language: String, auto: bool) -> CmdResult<TranscribeSettings> {
+fn set_transcribe_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    model_dir: String,
+    language: String,
+    auto: bool,
+) -> CmdResult<TranscribeSettings> {
+    let was_auto = transcribe_settings_for(&state).auto;
     let model_dir = model_dir.trim().to_string();
     if !model_dir.is_empty() {
         transcribe::find_model(std::path::Path::new(&model_dir)).map_err(err)?;
@@ -966,6 +1057,12 @@ fn set_transcribe_settings(state: State<'_, AppState>, model_dir: String, langua
         db.set_setting(TRANSCRIBE_MODEL_DIR, Some(model_dir.as_str()).filter(|d| !d.is_empty())).map_err(err)?;
         db.set_setting(TRANSCRIBE_LANGUAGE, Some(&language)).map_err(err)?;
         db.set_setting(TRANSCRIBE_AUTO, Some(if auto { "1" } else { "0" })).map_err(err)?;
+    }
+    // Turning auto on catches up on recordings that have no transcript yet.
+    if auto && !was_auto {
+        if let Ok(user) = current_user(&state) {
+            auto_transcribe(&app, &user);
+        }
     }
     Ok(transcribe_settings_for(&state))
 }
@@ -991,6 +1088,12 @@ struct TranscribeStatus {
 #[tauri::command]
 async fn download_default_model(app: AppHandle, state: State<'_, AppState>) -> CmdResult<TranscribeSettings> {
     current_user(&state)?;
+    install_default_model(&app).await?;
+    Ok(transcribe_settings_for(&state))
+}
+
+/// Copies the bundled model into app data (no network) and selects it.
+async fn install_default_model(app: &AppHandle) -> CmdResult<()> {
     let models = app.path().app_data_dir().map_err(err)?.join("models");
     let mut bundled = app.path().resource_dir().map_err(err)?.join(model_download::bundled_subdir());
     if !bundled.is_dir() {
@@ -1000,8 +1103,9 @@ async fn download_default_model(app: AppHandle, state: State<'_, AppState>) -> C
     let dir = tokio::task::spawn_blocking(move || model_download::install_bundled(&bundled, &models))
         .await
         .map_err(err)??;
+    let state = app.state::<AppState>();
     state.db.lock().unwrap().set_setting(TRANSCRIBE_MODEL_DIR, Some(&dir.to_string_lossy())).map_err(err)?;
-    Ok(transcribe_settings_for(&state))
+    Ok(())
 }
 
 /// Recordings of the user that have no transcript yet and whose file exists.
@@ -1094,13 +1198,33 @@ fn spawn_transcription(app: &AppHandle, user: User, rows: Vec<db::RecordingRow>,
     });
 }
 
-/// After a sync: transcribe whatever has no transcript yet, if auto is on.
+/// After a sync, an import or a recording made here (and when auto is
+/// turned on): transcribe whatever has no transcript yet, if auto is on.
+/// With no model chosen, installs the bundled one first.
 fn auto_transcribe(app: &AppHandle, user: &User) {
     let state = app.state::<AppState>();
     let settings = transcribe_settings_for(&state);
-    if settings.auto && settings.ready {
-        spawn_transcription(app, user.clone(), recordings_without_transcript(&state, user), false);
+    if !settings.auto {
+        return;
     }
+    if settings.ready {
+        spawn_transcription(app, user.clone(), recordings_without_transcript(&state, user), false);
+        return;
+    }
+    if !settings.model_dir.is_empty() {
+        return; // a chosen folder that is broken: Settings shows it, never replace it
+    }
+    let (app, user) = (app.clone(), user.clone());
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = install_default_model(&app).await {
+            eprintln!("auto-transcribe: could not install the bundled model: {e}");
+            return;
+        }
+        let state = app.state::<AppState>();
+        if transcribe_settings_for(&state).ready {
+            spawn_transcription(&app, user.clone(), recordings_without_transcript(&state, &user), false);
+        }
+    });
 }
 
 /// Transcribes one recording now (also replaces an existing transcript).
@@ -1186,6 +1310,7 @@ pub fn run() {
                 agents,
                 mcp: tokio::sync::Mutex::new(McpState::default()),
                 transcribe: TranscribeState::default(),
+                mic: Mutex::new(None),
             });
             let handle = app.handle().clone();
             if let Some(user) = &remembered {
@@ -1248,6 +1373,11 @@ pub fn run() {
             list_recordings,
             rename_recording,
             delete_from_device,
+            import_recordings,
+            import_extensions,
+            mic_start,
+            mic_status,
+            mic_stop,
             agent_settings,
             set_agent_access,
             create_agent_token,
