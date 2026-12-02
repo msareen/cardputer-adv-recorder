@@ -12,7 +12,8 @@
   returns home (`app/home_screen.cpp`).
 - `Space` starts a recording and stops and saves it, like `R`. In the list,
   Left (`,`) goes back home and `L` locks (Left used to lock). Once paired,
-  each list row has a checkbox, ticked when the desktop has the recording.
+  each list row has a sync icon, green when the desktop has the recording
+  and dim while it waits.
 
 ### Low battery
 

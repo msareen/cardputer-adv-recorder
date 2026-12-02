@@ -165,7 +165,7 @@ spare). What the first device runs taught us is in
 | Up/Down during playback | Adjust volume |
 | `[` / `]` during playback | Decrease or increase playback speed |
 | `L` in the list | Lock or unlock the selected recording |
-| Checkbox at the right of a row (once paired) | Ticked when the desktop has the recording |
+| Sync icon at the right of a row (once paired) | Green when the desktop has the recording, dim while it waits |
 | Right in library (`/`) | Rename the selected recording |
 | `Delete` in library | Ask to delete the selected recording |
 | `Enter` after `Delete` | Confirm deletion |

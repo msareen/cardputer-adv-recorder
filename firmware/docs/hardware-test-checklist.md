@@ -6,8 +6,8 @@
   "Saved N KB". `T` shows the file in the list; `Esc` goes back home. Down on home opens
   the list on the newest recording, Up on the oldest. Left (`,`) in the list
   goes home; `L` locks. `Space` starts a recording and saves it like `R`.
-- Paired: each list row shows a checkbox, ticked for recordings the desktop
-  has; after a sync the new ones are ticked.
+- Paired: each list row shows a sync icon, green for recordings the desktop
+  has and dim for the rest; after a sync the new ones turn green.
 - `R` from help, settings, the list and during playback starts a recording;
   `T` from those opens the list; in rename both are typed as letters.
 - With the battery at or below Settings > Low battery save and unplugged,

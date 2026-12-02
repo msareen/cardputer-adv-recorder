@@ -3,6 +3,25 @@
 #include "recorder/app/app_shared.h"
 
 namespace cardputer_recorder {
+namespace {
+
+// Two arrows chasing each other round a circle (radius 5), centred on
+// (cx, cy): the list's per-recording sync mark.
+template <typename Canvas>
+void drawSyncIcon(Canvas& display, int cx, int cy, std::uint16_t color)
+{
+    // Angles in degrees, clockwise from 3 o'clock (screen y points down).
+    display.drawArc(cx, cy, 5, 4, 200, 335, color);  // upper arc
+    display.drawArc(cx, cy, 5, 4, 20, 155, color);   // lower arc
+    // Arrowheads at the clockwise ends: right side pointing down, left
+    // side pointing up.
+    display.fillTriangle(cx + 2, cy - 2, cx + 7, cy - 2, cx + 5, cy + 1,
+                         color);
+    display.fillTriangle(cx - 7, cy + 2, cx - 2, cy + 2, cx - 5, cy - 1,
+                         color);
+}
+
+}  // namespace
 
 void RecorderApp::draw()
 {
@@ -426,25 +445,15 @@ void RecorderApp::draw()
                 display.print(files_[index]);
                 display.setTextDatum(middle_right);
                 display.setTextFont(1);
-                // Once paired, a checkbox at the right: ticked when the
-                // desktop has this recording.
+                // Once paired, a sync icon at the right: green when the
+                // desktop has this recording, dim while it waits.
                 int indexRight = display.width() - 10;
                 if (peer_.paired) {
-                    constexpr int kBox = 9;
-                    const int boxX = display.width() - 10 - kBox;
-                    const int boxY = y + 7 - kBox / 2;
-                    if (fileSynced(files_[index])) {
-                        constexpr std::uint16_t good = 0x2E8A;
-                        display.fillRect(boxX, boxY, kBox, kBox, good);
-                        // Tick: short stroke down, long stroke up.
-                        display.drawLine(boxX + 2, boxY + 4, boxX + 4,
-                                         boxY + 6, TFT_BLACK);
-                        display.drawLine(boxX + 4, boxY + 6, boxX + 7,
-                                         boxY + 2, TFT_BLACK);
-                    } else {
-                        display.drawRect(boxX, boxY, kBox, kBox, muted);
-                    }
-                    indexRight = boxX - 6;
+                    constexpr std::uint16_t good = 0x2E8A;
+                    const int cx = display.width() - 16;
+                    drawSyncIcon(display, cx, y + 7,
+                                 fileSynced(files_[index]) ? good : muted);
+                    indexRight = cx - 12;
                 }
                 display.drawString(
                     String(index + 1) + "/" +
