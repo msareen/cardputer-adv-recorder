@@ -22,13 +22,19 @@ straight into that account; single-user computers only), Start at login
 ## Run
 
 ```sh
-npm install
-npm run tauri dev      # app window with hot reload
+npm run app                    # one command: setup if needed, then the app with hot reload
+npm run app -- --port 1430     # another dev port (also CPREC_DEV_PORT=1430)
+npm run app -- --sample        # on demo data (src-tauri/sample.tauri.json)
 npm run build          # type-check and build the frontend only
 cd src-tauri && cargo test     # engine, store, auth and protocol tests
 ```
 
 Needs Node, Rust, and the Tauri prerequisites for your OS (on Windows, WebView2).
+`npm run app` (`scripts/dev.mjs`) runs `npm install` when packages are missing
+or stale, fetches the bundled speech model if absent, prepares the Rust
+target folder and checks the port is free before `tauri dev`. From the repo
+root: `npm --prefix desktop run app`. The first Rust build on Windows needs
+libclang for sherpa-rs (set `LIBCLANG_PATH`).
 
 ## Develop without hardware
 

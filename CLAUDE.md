@@ -30,8 +30,8 @@ Before a firmware PR: clean build, build, native tests (see `firmware/CONTRIBUTI
 
 Desktop (from `desktop/`):
 ```sh
-npm install
-npm run tauri dev           # app with hot reload
+npm run app                 # one command: npm install/model/target-dir setup if needed, then tauri dev (scripts/dev.mjs)
+npm run app -- --port 1430  # another dev port (also CPREC_DEV_PORT); Vite and Tauri's devUrl both follow it
 npm run build               # tsc + vite build (frontend only)
 cd src-tauri && cargo test  # sync engine (FakeDevice), pairing (reference device in Rust), mutual TLS (local server), db, auth
 cd src-tauri && cargo test -- --ignored keychain   # touches the real OS keychain (throwaway entry)
@@ -40,9 +40,9 @@ cd src-tauri && cargo run --example discover_cli -- 10                         #
 cd src-tauri && cargo run --example ble_scan_cli -- 8 [--all]                  # debug BLE pairing discovery (device in Pair with Desktop)
 cd src-tauri && cargo run --example mcp_serve_cli -- <wav folder> [port]       # agent MCP server over a folder of WAVs, throwaway DB; prints a token
 cd src-tauri && cargo run --example seed_sample -- <wavs named RECDDMMYYYY_HHMM.WAV> <%APPDATA%\com.cprec.desktop.sample> <library dir>   # demo account + sample transcripts/summaries for a separate app identifier
-npm run tauri dev -- --config src-tauri/sample.tauri.json                       # run the app on that demo data (real database untouched; stop any other dev run first: port 1420)
+npm run app -- --sample                                                         # run the app on that demo data (real database untouched)
 ```
-`tauri dev` serves the frontend on port 1420; a stale Vite from an earlier run blocks it ("Port 1420 is already in use").
+The dev server defaults to port 1420; `npm run app` refuses a busy port and names a free one to pass with `--port` (a stale Vite from an earlier run is the usual culprit). From the repo root: `npm --prefix desktop run app`. `build.windows.staticVCRuntime` is false in `tauri.conf.json`: tauri-build's static runtime links the debug CRT into debug builds, which conflicts with sherpa-onnx's DLLs ("Debug Assertion Failed" at startup); the installer ships the VC++ runtime DLLs instead (`bundle.windows.bundleVCRuntime`), which onnxruntime.dll needs anyway.
 
 Mock device (from `tools/mock-device/`):
 ```sh
