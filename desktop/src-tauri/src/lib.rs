@@ -1039,7 +1039,14 @@ fn transcribe_settings(state: State<'_, AppState>) -> TranscribeSettings {
 }
 
 #[tauri::command]
-fn set_transcribe_settings(state: State<'_, AppState>, model_dir: String, language: String, auto: bool) -> CmdResult<TranscribeSettings> {
+fn set_transcribe_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    model_dir: String,
+    language: String,
+    auto: bool,
+) -> CmdResult<TranscribeSettings> {
+    let was_auto = transcribe_settings_for(&state).auto;
     let model_dir = model_dir.trim().to_string();
     if !model_dir.is_empty() {
         transcribe::find_model(std::path::Path::new(&model_dir)).map_err(err)?;
@@ -1050,6 +1057,12 @@ fn set_transcribe_settings(state: State<'_, AppState>, model_dir: String, langua
         db.set_setting(TRANSCRIBE_MODEL_DIR, Some(model_dir.as_str()).filter(|d| !d.is_empty())).map_err(err)?;
         db.set_setting(TRANSCRIBE_LANGUAGE, Some(&language)).map_err(err)?;
         db.set_setting(TRANSCRIBE_AUTO, Some(if auto { "1" } else { "0" })).map_err(err)?;
+    }
+    // Turning auto on catches up on recordings that have no transcript yet.
+    if auto && !was_auto {
+        if let Ok(user) = current_user(&state) {
+            auto_transcribe(&app, &user);
+        }
     }
     Ok(transcribe_settings_for(&state))
 }
@@ -1075,6 +1088,12 @@ struct TranscribeStatus {
 #[tauri::command]
 async fn download_default_model(app: AppHandle, state: State<'_, AppState>) -> CmdResult<TranscribeSettings> {
     current_user(&state)?;
+    install_default_model(&app).await?;
+    Ok(transcribe_settings_for(&state))
+}
+
+/// Copies the bundled model into app data (no network) and selects it.
+async fn install_default_model(app: &AppHandle) -> CmdResult<()> {
     let models = app.path().app_data_dir().map_err(err)?.join("models");
     let mut bundled = app.path().resource_dir().map_err(err)?.join(model_download::bundled_subdir());
     if !bundled.is_dir() {
@@ -1084,8 +1103,9 @@ async fn download_default_model(app: AppHandle, state: State<'_, AppState>) -> C
     let dir = tokio::task::spawn_blocking(move || model_download::install_bundled(&bundled, &models))
         .await
         .map_err(err)??;
+    let state = app.state::<AppState>();
     state.db.lock().unwrap().set_setting(TRANSCRIBE_MODEL_DIR, Some(&dir.to_string_lossy())).map_err(err)?;
-    Ok(transcribe_settings_for(&state))
+    Ok(())
 }
 
 /// Recordings of the user that have no transcript yet and whose file exists.
@@ -1178,13 +1198,33 @@ fn spawn_transcription(app: &AppHandle, user: User, rows: Vec<db::RecordingRow>,
     });
 }
 
-/// After a sync: transcribe whatever has no transcript yet, if auto is on.
+/// After a sync, an import or a recording made here (and when auto is
+/// turned on): transcribe whatever has no transcript yet, if auto is on.
+/// With no model chosen, installs the bundled one first.
 fn auto_transcribe(app: &AppHandle, user: &User) {
     let state = app.state::<AppState>();
     let settings = transcribe_settings_for(&state);
-    if settings.auto && settings.ready {
-        spawn_transcription(app, user.clone(), recordings_without_transcript(&state, user), false);
+    if !settings.auto {
+        return;
     }
+    if settings.ready {
+        spawn_transcription(app, user.clone(), recordings_without_transcript(&state, user), false);
+        return;
+    }
+    if !settings.model_dir.is_empty() {
+        return; // a chosen folder that is broken: Settings shows it, never replace it
+    }
+    let (app, user) = (app.clone(), user.clone());
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = install_default_model(&app).await {
+            eprintln!("auto-transcribe: could not install the bundled model: {e}");
+            return;
+        }
+        let state = app.state::<AppState>();
+        if transcribe_settings_for(&state).ready {
+            spawn_transcription(&app, user.clone(), recordings_without_transcript(&state, &user), false);
+        }
+    });
 }
 
 /// Transcribes one recording now (also replaces an existing transcript).
