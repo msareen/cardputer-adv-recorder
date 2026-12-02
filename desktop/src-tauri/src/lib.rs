@@ -12,6 +12,7 @@ pub mod device;
 pub mod discovery;
 pub mod identity;
 pub mod library;
+pub mod mic_record;
 pub mod model_download;
 pub mod pairing;
 pub mod protocol;
@@ -72,6 +73,8 @@ pub struct AppState {
     /// The local MCP server while it runs, or why it could not start.
     mcp: tokio::sync::Mutex<McpState>,
     transcribe: TranscribeState,
+    /// A recording from this computer's microphone in progress.
+    mic: Mutex<Option<mic_record::MicRecording>>,
 }
 
 #[derive(Default)]
@@ -186,6 +189,12 @@ fn login(app: AppHandle, state: State<'_, AppState>, username: String, password:
 async fn logout(state: State<'_, AppState>) -> CmdResult<()> {
     if let Some(p) = state.pairing.lock().await.take() {
         p.session.into_channel().disconnect().await;
+    }
+    // A recording still running is kept for the user who started it.
+    let mic = state.mic.lock().unwrap().take();
+    if let Some(rec) = mic {
+        let db = state.db.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || rec.finish(&db, true, sync::now_ms())).await;
     }
     *state.session.lock().unwrap() = None;
     *state.host.lock().unwrap() = None;
@@ -798,6 +807,53 @@ async fn import_recordings(app: AppHandle, paths: Vec<String>) -> CmdResult<audi
     Ok(report)
 }
 
+/// Starts recording from this computer's default microphone.
+#[tauri::command]
+async fn mic_start(state: State<'_, AppState>) -> CmdResult<mic_record::MicStatus> {
+    let user = current_user(&state)?;
+    if state.mic.lock().unwrap().is_some() {
+        return Err("Already recording.".into());
+    }
+    let library = PathBuf::from(&user.library_path);
+    let now = sync::now_ms();
+    let rec = tauri::async_runtime::spawn_blocking(move || mic_record::MicRecording::start(&library, user.id, now))
+        .await
+        .map_err(err)??;
+    let status = rec.status(sync::now_ms());
+    let mut slot = state.mic.lock().unwrap();
+    if slot.is_some() {
+        return Err("Already recording.".into());
+    }
+    *slot = Some(rec);
+    Ok(status)
+}
+
+/// Elapsed time and level of the recording in progress, or null.
+#[tauri::command]
+fn mic_status(state: State<'_, AppState>) -> Option<mic_record::MicStatus> {
+    state.mic.lock().unwrap().as_ref().map(|r| r.status(sync::now_ms()))
+}
+
+/// Stops the recording: `save` adds it to the library (returned, then
+/// transcribed like a sync), otherwise it is discarded.
+#[tauri::command]
+async fn mic_stop(app: AppHandle, save: bool) -> CmdResult<Option<RecordingRow>> {
+    let state = app.state::<AppState>();
+    let Some(rec) = state.mic.lock().unwrap().take() else {
+        return Ok(None);
+    };
+    let db = state.db.clone();
+    let row = tauri::async_runtime::spawn_blocking(move || rec.finish(&db, save, sync::now_ms()))
+        .await
+        .map_err(err)??;
+    if row.is_some() {
+        if let Ok(user) = current_user(&state) {
+            auto_transcribe(&app, &user);
+        }
+    }
+    Ok(row)
+}
+
 /// File extensions the import picker offers.
 #[tauri::command]
 fn import_extensions() -> Vec<&'static str> {
@@ -1214,6 +1270,7 @@ pub fn run() {
                 agents,
                 mcp: tokio::sync::Mutex::new(McpState::default()),
                 transcribe: TranscribeState::default(),
+                mic: Mutex::new(None),
             });
             let handle = app.handle().clone();
             if let Some(user) = &remembered {
@@ -1278,6 +1335,9 @@ pub fn run() {
             delete_from_device,
             import_recordings,
             import_extensions,
+            mic_start,
+            mic_status,
+            mic_stop,
             agent_settings,
             set_agent_access,
             create_agent_token,

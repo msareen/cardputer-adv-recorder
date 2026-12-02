@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- Library > Record uses the computer's microphone (mic_record.rs). -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Cardputer Sync records voice notes with your microphone when you press Record.</string>
   <key>NSBluetoothAlwaysUsageDescription</key>
   <string>Cardputer Sync uses Bluetooth to pair with your Cardputer and send it your WiFi settings.</string>
   <!-- macOS 15+ asks before an app talks to the local network: finding the

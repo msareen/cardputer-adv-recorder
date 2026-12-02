@@ -209,7 +209,24 @@ export const api = {
   /** Files or folders; each file becomes a WAV under the "Imported" device. */
   importRecordings: (paths: string[]) => invoke<ImportReport>("import_recordings", { paths }),
   importExtensions: () => invoke<string[]>("import_extensions"),
+
+  /** Records from this computer's default microphone. */
+  micStart: () => invoke<MicStatus>("mic_start"),
+  micStatus: () => invoke<MicStatus | null>("mic_status"),
+  /** save=false discards; returns the saved recording (null if discarded or empty). */
+  micStop: (save: boolean) => invoke<Recording | null>("mic_stop", { save }),
 };
+
+/** Recordings made with this computer's microphone belong to this pseudo device. */
+export const MIC_DEVICE_ID = "computer";
+
+export interface MicStatus {
+  elapsedMs: number;
+  /** Peak level since the last status, 0 to 1. */
+  level: number;
+  input: string;
+  error: string | null;
+}
 
 /** Recordings imported from files belong to this pseudo device. */
 export const IMPORT_DEVICE_ID = "import";

@@ -13,7 +13,11 @@ background worker that syncs your devices as soon as they enter sync mode;
 system tray (closing the window keeps syncing while auto-sync is on); stay
 logged in and start at login; library grouped by device and date with
 search, playback, desktop-only rename, show in folder, and delete on device;
-Sync over Bluetooth for when the Cardputer cannot reach WiFi.
+Sync over Bluetooth for when the Cardputer cannot reach WiFi. Recordings can
+also come from audio files (Library > Import…, or drop them on the window)
+and from this computer's microphone (Library > Record: a bar with time,
+level, Stop & save (Space/Enter) and Discard (Esc) stays on every page;
+saved under "This computer" and transcribed like a sync).
 
 Settings: library folder, Auto-sync (per user), Stay logged in (opens
 straight into that account; single-user computers only), Start at login
@@ -29,12 +33,34 @@ npm run build          # type-check and build the frontend only
 cd src-tauri && cargo test     # engine, store, auth and protocol tests
 ```
 
-Needs Node, Rust, and the Tauri prerequisites for your OS (on Windows, WebView2).
-`npm run app` (`scripts/dev.mjs`) runs `npm install` when packages are missing
-or stale, fetches the bundled speech model if absent, prepares the Rust
-target folder and checks the port is free before `tauri dev`. From the repo
-root: `npm --prefix desktop run app`. The first Rust build on Windows needs
-libclang for sherpa-rs (set `LIBCLANG_PATH`).
+Needs Node, Rust and Python 3 on every system, plus:
+
+- Windows: WebView2 (built into Windows 10/11) and the Visual Studio C++ build
+  tools.
+- macOS: Xcode Command Line Tools (`xcode-select --install`).
+- Linux (Debian/Ubuntu): `sudo apt install build-essential pkg-config
+  libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+  libdbus-1-dev libasound2-dev libclang-dev`.
+
+`npm run app` (`scripts/dev.mjs`) checks for those first and stops with the
+command that installs whatever is missing. Then it runs `npm install` when
+packages are missing or stale, fetches the bundled speech model if absent,
+prepares the Rust target folder, finds libclang for sherpa-rs and checks the
+port is free before `tauri dev`. From the repo root: `npm --prefix desktop run app`.
+
+libclang (sherpa-rs's bindgen step) comes from `LIBCLANG_PATH` if set, else
+from an installed copy: LLVM or Visual Studio's on Windows, the Xcode tools or
+Homebrew LLVM on macOS, the distribution's on Linux. With none installed the
+script installs the `libclang` pip package once into a per-user cache
+(`%LOCALAPPDATA%\cprec-dev`, `~/Library/Caches/cprec-dev` or
+`~/.cache/cprec-dev`). Plain `cargo` commands need `LIBCLANG_PATH` set to
+such a folder (the cache's `libclang/clang/native`).
+
+The microphone: macOS asks for permission the first time you press Record
+(`NSMicrophoneUsageDescription` in `src-tauri/Info.plist`; signed builds
+also need the `Entitlements.plist` audio-input entitlement). Windows uses
+the default input device in Sound settings; if Settings > Privacy >
+Microphone blocks desktop apps, recording fails or records silence.
 
 ## Develop without hardware
 
@@ -89,6 +115,9 @@ Local installer for this OS: `npm run tauri build` (output in
     fake device with dropped connections, bad hashes and busy errors.
   - `db.rs`: SQLite (`users`, `devices`, `recordings`), every query scoped by
     user.
+  - `audio_import.rs`: imported files to 16-bit WAV (symphonia) under
+    "Imported"; `mic_record.rs`: recording from this computer's default
+    microphone (cpal, streamed to a WAV in `.partial/`) under "This computer".
   - `auth.rs`, `library.rs` (file layout
     `<library>/<device>/<YYYY-MM-DD>/<name>__<id8>.wav`), `protocol.rs`.
   - `lib.rs`: Tauri commands and the `sync-progress` event.

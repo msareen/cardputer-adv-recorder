@@ -117,7 +117,7 @@ fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
 
-fn hash_file(path: &Path) -> std::io::Result<String> {
+pub(crate) fn hash_file(path: &Path) -> std::io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -161,25 +161,60 @@ fn import_file(db: &Mutex<Db>, user_id: i64, library: &Path, src: &Path, now_ms:
 
     let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| name.clone());
     let created_ms = created_ms_for(src, &stem);
-    let target = library::final_path(library, IMPORT_DEVICE_NAME, &format!("{stem}.wav"), &id, created_ms, now_ms);
+    let entry = LibraryEntry {
+        device_id: IMPORT_DEVICE_ID,
+        device_name: IMPORT_DEVICE_NAME,
+        name: &name,
+        id: &id,
+        created_ms,
+        duration_ms,
+    };
+    add_to_library(db, user_id, library, &partial, &entry, now_ms).map(Outcome::Imported)
+}
+
+/// A finished WAV about to join the library (an import or a recording made
+/// on this computer).
+pub(crate) struct LibraryEntry<'a> {
+    pub device_id: &'a str,
+    pub device_name: &'a str,
+    /// The original file name, shown as the title.
+    pub name: &'a str,
+    pub id: &'a str,
+    pub created_ms: i64,
+    pub duration_ms: u64,
+}
+
+/// Moves the WAV at `partial` to its library path and records it in SQLite
+/// (acked, not on a device). Removes `partial` if that fails.
+pub(crate) fn add_to_library(
+    db: &Mutex<Db>,
+    user_id: i64,
+    library: &Path,
+    partial: &Path,
+    entry: &LibraryEntry,
+    now_ms: i64,
+) -> Result<RecordingRow, String> {
+    let stem = Path::new(entry.name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let target =
+        library::final_path(library, entry.device_name, &format!("{stem}.wav"), entry.id, entry.created_ms, now_ms);
     let result = (|| -> Result<RecordingRow, String> {
         std::fs::create_dir_all(target.parent().expect("final path has a folder")).map_err(|e| e.to_string())?;
         if target.exists() {
             std::fs::remove_file(&target).map_err(|e| e.to_string())?;
         }
-        std::fs::rename(&partial, &target).map_err(|e| e.to_string())?;
+        std::fs::rename(partial, &target).map_err(|e| e.to_string())?;
         let size = std::fs::metadata(&target).map_err(|e| e.to_string())?.len();
         let sha256 = hash_file(&target).map_err(|e| e.to_string())?;
         let row = RecordingRow {
-            id: id.clone(),
-            device_id: IMPORT_DEVICE_ID.to_string(),
-            device_name: IMPORT_DEVICE_NAME.to_string(),
-            name: name.clone(),
+            id: entry.id.to_string(),
+            device_id: entry.device_id.to_string(),
+            device_name: entry.device_name.to_string(),
+            name: entry.name.to_string(),
             display_name: None,
             size,
             sha256,
-            created_ms,
-            duration_ms,
+            created_ms: entry.created_ms,
+            duration_ms: entry.duration_ms,
             path: target.to_string_lossy().into_owned(),
             synced_at_ms: now_ms,
             acked: true,
@@ -189,9 +224,9 @@ fn import_file(db: &Mutex<Db>, user_id: i64, library: &Path, src: &Path, now_ms:
         Ok(row)
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(&partial);
+        let _ = std::fs::remove_file(partial);
     }
-    result.map(Outcome::Imported)
+    result
 }
 
 /// When the recording was made: from a Cardputer name (RECDDMMYYYY_HHMM,

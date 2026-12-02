@@ -1,7 +1,7 @@
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, errorText, IMPORT_DEVICE_ID, onAttributesChanged, onTranscribeProgress, onTranscribeStatus, type Attribute, type Recording } from "./api";
+import { api, errorText, IMPORT_DEVICE_ID, MIC_DEVICE_ID, onAttributesChanged, onTranscribeProgress, onTranscribeStatus, type Attribute, type Recording } from "./api";
 import { formatBytes, formatDay, formatDuration, formatTime } from "./format";
 import { DayView, RecordingView, isoDay, recordingTitle as title, recordingWhen as when, sortAttributes } from "./Details";
 import type { ImportStatus } from "./App";
@@ -14,6 +14,8 @@ interface Props {
   importStatus: ImportStatus | null;
   onImport: (paths: string[]) => void;
   onDismissImport: () => void;
+  recording: boolean;
+  onRecord: () => void;
 }
 
 /** Outcome of the last import, above the list. */
@@ -69,7 +71,7 @@ function AttributeChips({ items, onOpen }: { items: Attribute[] | undefined; onO
   );
 }
 
-export function Library({ recordings, playing, onPlay, onChanged, importStatus, onImport, onDismissImport }: Props) {
+export function Library({ recordings, playing, onPlay, onChanged, importStatus, onImport, onDismissImport, recording, onRecord }: Props) {
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -239,6 +241,9 @@ export function Library({ recordings, playing, onPlay, onChanged, importStatus, 
           </p>
         </div>
         <div className="head-actions">
+          <button className="record-btn" onClick={onRecord} disabled={recording} title="Record with this computer's microphone">
+            <span className="rec-dot" /> Record
+          </button>
           <button onClick={pickFiles} disabled={importStatus?.busy} title="Or drop audio files on the window">
             Import…
           </button>
@@ -254,7 +259,7 @@ export function Library({ recordings, playing, onPlay, onChanged, importStatus, 
       {recordings.length === 0 && (
         <div className="empty">
           <p>No recordings yet.</p>
-          <p className="muted">Add your Cardputer under Devices and sync it, or drop audio files here.</p>
+          <p className="muted">Add your Cardputer under Devices and sync it, press Record to use this computer's microphone, or drop audio files here.</p>
         </div>
       )}
       {[...groups.entries()].map(([device, days]) => (
@@ -303,7 +308,7 @@ export function Library({ recordings, playing, onPlay, onChanged, importStatus, 
                         {r.displayName && <> · on device as {r.name}</>}
                         {r.deviceId === IMPORT_DEVICE_ID ? (
                           <span className="tag">imported</span>
-                        ) : (
+                        ) : r.deviceId === MIC_DEVICE_ID ? null : (
                           !r.onDevice && <span className="tag">removed from device</span>
                         )}
                         {!r.acked && <span className="tag warn">ack pending</span>}

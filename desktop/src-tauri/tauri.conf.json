@@ -36,6 +36,9 @@
     "windows": {
       "bundleVCRuntime": true
     },
+    "macOS": {
+      "entitlements": "./Entitlements.plist"
+    },
     "resources": {
       "resources/models/**/*": "resources/models/"
     },

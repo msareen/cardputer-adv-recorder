@@ -12,6 +12,7 @@ import {
   onSyncStarted,
   type Device,
   type ImportReport,
+  type MicStatus,
   type Recording,
   type SyncEvent,
   type SyncReport,
@@ -20,6 +21,7 @@ import {
 import { Devices } from "./Devices";
 import { Library } from "./Library";
 import { Login } from "./Login";
+import { RecordBar } from "./RecordBar";
 import { Settings } from "./Settings";
 import "./App.css";
 
@@ -150,6 +152,48 @@ function App() {
     }
   }, []);
 
+  // Recording with this computer's microphone; the bar shows on every page.
+  const [mic, setMic] = useState<MicStatus | null>(null);
+  const [micError, setMicError] = useState("");
+  const [micBusy, setMicBusy] = useState(false);
+  const startMic = useCallback(async () => {
+    setMicError("");
+    setPlaying(null);
+    try {
+      setMic(await api.micStart());
+    } catch (e) {
+      setMicError(errorText(e));
+    }
+  }, []);
+  const stopMic = useCallback(
+    async (save: boolean) => {
+      setMicBusy(true);
+      try {
+        await api.micStop(save);
+      } catch (e) {
+        setMicError(errorText(e));
+      }
+      setMicBusy(false);
+      setMic(null);
+      if (save) setPage("library");
+      refresh();
+    },
+    [refresh],
+  );
+  useEffect(() => {
+    if (!user) return;
+    // Picks up a recording that outlived a reload of the window.
+    api.micStatus().then(setMic, () => {});
+  }, [user]);
+  useEffect(() => {
+    if (!mic) return;
+    const timer = setInterval(async () => {
+      const status = await api.micStatus().catch(() => null);
+      if (status) setMic(status);
+    }, 120);
+    return () => clearInterval(timer);
+  }, [mic !== null]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (user === undefined) return null;
   if (user === null) return <Login onLoggedIn={setUser} />;
 
@@ -172,6 +216,7 @@ function App() {
             className="link"
             onClick={async () => {
               await api.logout();
+              setMic(null);
               setPlaying(null);
               setRecordings([]);
               setDevices([]);
@@ -183,6 +228,12 @@ function App() {
         </div>
       </nav>
       <main className="content">
+        {mic && <RecordBar status={mic} busy={micBusy} onStop={stopMic} />}
+        {micError && (
+          <div className="error record-error" onClick={() => setMicError("")} title="Click to dismiss">
+            Recording: {micError}
+          </div>
+        )}
         {page === "library" && (
           <Library
             recordings={recordings}
@@ -192,6 +243,8 @@ function App() {
             importStatus={importStatus}
             onImport={importPaths}
             onDismissImport={() => setImportStatus(null)}
+            recording={mic !== null}
+            onRecord={startMic}
           />
         )}
         {page === "devices" && (
