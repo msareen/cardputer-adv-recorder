@@ -242,6 +242,15 @@ void RecorderApp::refreshUnsyncedCount()
             : 0;
 }
 
+bool RecorderApp::fileSynced(const String& name)
+{
+    if (!peer_.paired || !ensureSyncIndex()) {
+        return false;
+    }
+    const SyncEntry* entry = syncIndex_.findByName(toStd(name));
+    return entry != nullptr && entry->ackedBy == peer_.hostId;
+}
+
 void RecorderApp::serviceAutoSync()
 {
     const unsigned long now = millis();
@@ -536,7 +545,7 @@ void RecorderApp::stopSync(const String& message)
     }
     Serial.printf("[SYNC] Stop: %s min free heap=%u\n", message.c_str(),
                   static_cast<unsigned>(ESP.getMinFreeHeap()));
-    state_ = State::kBrowsing;
+    state_ = State::kHome;
     syncAddress_ = "";
     syncFile_.clear();
     scanFiles();

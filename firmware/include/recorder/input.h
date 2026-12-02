@@ -20,6 +20,8 @@ struct InputEvent {
     bool settings = false;
     bool help = false;
     bool sync = false;
+    bool list = false;  // T: the recordings list
+    bool lock = false;  // L: lock or unlock in the list
     char primaryKey = '\0';
     String text;
 };

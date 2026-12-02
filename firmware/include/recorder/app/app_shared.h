@@ -17,6 +17,9 @@ constexpr unsigned long kCaptureStartTimeoutMs = 1000;
 constexpr unsigned long kCaptureDrainTimeoutMs = 1000;
 constexpr unsigned long kSaveSettleMs = 750;
 constexpr unsigned long kRecordingStopGuardMs = 500;
+// Low-battery auto-save needs this many low samples in a row (one every
+// 5 s), so a dip while the mic and codec power up does not end a recording.
+constexpr std::uint8_t kLowBatteryConfirmReadings = 3;
 constexpr std::uint8_t kSettingsCount = 9;
 constexpr std::uint8_t kSettingMicMode = 4;
 constexpr std::uint8_t kSettingSync = 5;

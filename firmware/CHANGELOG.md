@@ -2,6 +2,28 @@
 
 ## Unreleased (1.5.0-dev) - Sync
 
+### Home screen
+
+- After boot and after a save the device shows a home screen: battery icon,
+  percentage, voltage and USB power, a warning when it is low or too low to
+  record, the recording count (and unsynced count once paired) and the mic
+  mode. `R` records and `T` opens the recordings list from every screen
+  except rename; `R` during playback stops it and records. Up/Down on home open the list and start moving through it. `Esc` in the list
+  returns home (`app/home_screen.cpp`).
+- `Space` starts a recording and stops and saves it, like `R`. In the list,
+  Left (`,`) goes back home and `L` locks (Left used to lock). Once paired,
+  each list row has a checkbox, ticked when the desktop has the recording.
+
+### Low battery
+
+- `R` with the battery at or below the auto-save level (and not on USB power)
+  no longer records a moment and saves it; it says "Battery N%: charge to
+  record." During a recording the auto-save needs three low readings in a
+  row (about 15 s) and does not fire on USB power, so the dip as the mic
+  powers up cannot end a recording.
+- Fixed: date-time file names never fit the 20-byte path buffer, so
+  recordings were always named `RECnnnn.WAV`.
+
 ### Boot screen
 
 - A splash screen (record dot, name, version, card status) shows at power-on and

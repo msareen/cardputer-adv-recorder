@@ -35,7 +35,8 @@ public:
 
 private:
     enum class State : std::uint8_t {
-        kBrowsing,
+        kHome,      // after boot and after a save (app/home_screen.cpp)
+        kBrowsing,  // the recordings list (T)
         kRecording,
         kSaving,
         kPlaying,
@@ -112,6 +113,15 @@ private:
     void handleSettingsInput(const InputEvent& event);
     void openHelp();
     void handleHelpInput(const InputEvent& event);
+    void goHome(const String& message);
+    void openLibrary();
+    // R records and T opens the list from any screen that does not use
+    // them. Returns true when it handled the event.
+    bool handleGlobalKeys(const InputEvent& event);
+    void handleHomeInput(const InputEvent& event);
+    void drawHomeScreen();
+    // The paired desktop acked this file (list checkbox).
+    bool fileSynced(const String& name);
     void beginRenameSelected();
     void handleRenameInput(const InputEvent& event);
     void commitRename();
@@ -157,6 +167,9 @@ private:
     void adjustVolume(int offset);
     void updateBattery(bool force = false);
     bool shouldAutoSaveForLowBattery() const;
+    // Recording only: the low reading held for several samples in a row
+    // and the device is not on external power.
+    bool lowBatteryConfirmed() const;
     unsigned long playbackElapsedMs() const;
     std::uint32_t playbackBytesPerSecond() const;
     std::uint32_t playbackOutputSampleRate() const;
@@ -231,7 +244,9 @@ private:
     WavReader reader_;
     Preferences preferences_;
 
-    State state_ = State::kBrowsing;
+    State state_ = State::kHome;
+    // Where Settings and Help go back to: home or the recordings list.
+    State menuReturnState_ = State::kHome;
     Settings settings_;
     std::uint8_t selectedSetting_ = 0;
     std::uint8_t helpPage_ = 0;
@@ -292,6 +307,9 @@ private:
     String message_;
     unsigned long operationStartedMs_ = 0;
     unsigned long lastBatteryReadMs_ = 0;
+    // Consecutive battery samples at or below the auto-save level while on
+    // battery power; reset by any reading above it.
+    std::uint8_t lowBatteryReadings_ = 0;
     unsigned long lastDrawMs_ = 0;
     BatteryReading battery_;
     bool forceRedraw_ = true;

@@ -6,6 +6,8 @@ namespace cardputer_recorder {
 
 void RecorderApp::openSettings()
 {
+    menuReturnState_ =
+        state_ == State::kBrowsing ? State::kBrowsing : State::kHome;
     forgetConfirm_ = false;
     selectedSetting_ = 0;
     settingsPage_ = SettingsPage::kMain;
@@ -18,7 +20,7 @@ void RecorderApp::openSettings()
 void RecorderApp::closeSettings()
 {
     saveSettings();
-    state_ = State::kBrowsing;
+    state_ = menuReturnState_;
     message_ = "Settings saved. Hold G0 to reopen.";
     forceRedraw_ = true;
 }

@@ -40,6 +40,10 @@ void RecorderApp::draw()
     display.setCursor(8, 5);
     display.print("RECORDER");
     display.setTextFont(1);
+    // Home shows battery and sync in its body; the header repeats them
+    // on every other screen.
+    const bool headerStatus = state_ != State::kHome;
+    if (headerStatus) {
     display.setTextColor(
         battery_.valid && battery_.levelPercent <= 15
             ? TFT_RED
@@ -66,11 +70,13 @@ void RecorderApp::draw()
         display.setCursor(104, 8);
         display.print(status);
     }
+    }  // headerStatus
 
     display.setTextDatum(top_right);
     display.setTextFont(1);
     display.setTextColor(accent, panel);
     const char* pageLabel =
+        state_ == State::kHome ? "HOME" :
         state_ == State::kSyncing ? "SYNC" :
         state_ == State::kPairing ? "PAIR" :
         (state_ == State::kSettings &&
@@ -135,7 +141,7 @@ void RecorderApp::draw()
                               recordingLevel > 80 ? TFT_RED : accent);
         display.setTextColor(TFT_WHITE, background);
         display.setCursor(8, 112);
-        display.print("ENTER / R");
+        display.print("SPACE / R");
         display.setTextDatum(top_right);
         display.setTextColor(muted, background);
         display.drawString("STOP & SAVE", display.width() - 8, 112);
@@ -315,11 +321,14 @@ void RecorderApp::draw()
         display.setTextDatum(top_left);
     } else if (state_ == State::kHelp) {
         const char* titles[] = {
-            "Library", "Manage", "Recording", "Playback", "System"};
+            "Anywhere", "Recordings", "Recording", "Playback", "System"};
         const char* rows[][4] = {
-            {"R  record", "ENTER  play", "UP/DOWN  select", "S  sync"},
-            {"LEFT  lock", "RIGHT  rename", "DELETE  delete", ""},
-            {"ENTER  save", "ESC / R  save", "G0  screen saver", ""},
+            {"R / SPACE  record", "T  recordings", "S  sync (home, list)",
+             "ESC / LEFT  back home"},
+            {"ENTER  play", "L  lock", "RIGHT  rename",
+             "DELETE  delete"},
+            {"SPACE / R  save", "ENTER / ESC  save",
+             "G0  screen saver", ""},
             {"ENTER  pause", "ESC  stop", "LEFT/RIGHT seek",
              "UP/DOWN vol  [ ] speed"},
             {"Hold G0  settings", "H  help", "G0  screen saver", ""},
@@ -369,6 +378,8 @@ void RecorderApp::draw()
         display.setTextColor(accent, background);
         display.setCursor(8, 116);
         display.print("ENTER retry storage");
+    } else if (state_ == State::kHome) {
+        drawHomeScreen();
     } else if (state_ == State::kSyncing) {
         drawSyncScreen();
     } else if (state_ == State::kPairing) {
@@ -415,10 +426,30 @@ void RecorderApp::draw()
                 display.print(files_[index]);
                 display.setTextDatum(middle_right);
                 display.setTextFont(1);
+                // Once paired, a checkbox at the right: ticked when the
+                // desktop has this recording.
+                int indexRight = display.width() - 10;
+                if (peer_.paired) {
+                    constexpr int kBox = 9;
+                    const int boxX = display.width() - 10 - kBox;
+                    const int boxY = y + 7 - kBox / 2;
+                    if (fileSynced(files_[index])) {
+                        constexpr std::uint16_t good = 0x2E8A;
+                        display.fillRect(boxX, boxY, kBox, kBox, good);
+                        // Tick: short stroke down, long stroke up.
+                        display.drawLine(boxX + 2, boxY + 4, boxX + 4,
+                                         boxY + 6, TFT_BLACK);
+                        display.drawLine(boxX + 4, boxY + 6, boxX + 7,
+                                         boxY + 2, TFT_BLACK);
+                    } else {
+                        display.drawRect(boxX, boxY, kBox, kBox, muted);
+                    }
+                    indexRight = boxX - 6;
+                }
                 display.drawString(
                     String(index + 1) + "/" +
                         String(files_.size()),
-                    display.width() - 10, y + 7);
+                    indexRight, y + 7);
                 display.setTextDatum(top_left);
             }
         }
