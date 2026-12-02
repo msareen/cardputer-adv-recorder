@@ -8,7 +8,10 @@
 //
 // Before `tauri dev` it installs npm packages when they are missing or stale,
 // fetches the bundled speech model if absent, creates target/debug/deps
-// (sherpa-rs copies its DLLs there), and checks the port is free. The port
+// (sherpa-rs copies its DLLs there), finds libclang for sherpa-rs's bindgen
+// (installing it with pip when none is installed), and checks the port is
+// free. Tools it cannot install (Rust, Xcode tools, Linux dev packages) stop
+// it with the command that installs them. Windows, macOS and Linux. The port
 // goes to Vite (CPREC_DEV_PORT, read by vite.config.ts) and to Tauri's devUrl
 // through a merged config, so both always agree. Other arguments are passed
 // to `tauri dev`.
@@ -59,8 +62,11 @@ function parseArgs(argv) {
 }
 
 function run(command, args, options = {}) {
-  console.log(`[app] ${command} ${args.join(" ")}`);
-  const result = spawnSync(command, args, { stdio: "inherit", shell: process.platform === "win32", ...options });
+  // The shell (needed for npm.cmd on Windows) splits on spaces, so quote
+  // arguments such as paths under "C:\Users\First Last".
+  const quoted = args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg));
+  console.log(`[app] ${command} ${quoted.join(" ")}`);
+  const result = spawnSync(command, quoted, { stdio: "inherit", shell: true, ...options });
   if (result.status !== 0) fail(`${command} ${args.join(" ")} failed.`);
 }
 
@@ -74,11 +80,70 @@ function ensureNodeModules() {
   if (stale) run("npm", ["install"], { cwd: desktop });
 }
 
+// Output of a command, or null if it is missing or fails. No shell, so
+// paths with spaces need no quoting.
+function capture(command, args) {
+  const result = spawnSync(command, args, { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+// Python 3 for the model fetch and the libclang fallback: python3 on macOS
+// and Linux, python or the py launcher on Windows (where python3 may be the
+// Microsoft Store stub, which fails --version).
+let pythonCommand;
+function python() {
+  if (pythonCommand) return pythonCommand;
+  const candidates =
+    process.platform === "win32"
+      ? [["python", []], ["py", ["-3"]], ["python3", []]]
+      : [["python3", []], ["python", []]];
+  for (const [command, pre] of candidates) {
+    const version = capture(command, [...pre, "--version"]);
+    if (version && /Python 3\./.test(version)) return (pythonCommand = [command, pre]);
+  }
+  fail("Python 3 not found (needed for the speech model and libclang). Install it from https://www.python.org/downloads/.");
+}
+
+function runPython(args, options) {
+  const [command, pre] = python();
+  run(command, [...pre, ...args], options);
+}
+
+// Tools `tauri dev` needs that npm cannot install. Stops with the command
+// that fixes each one, before a long build fails less clearly.
+function checkPrerequisites() {
+  if (!capture("cargo", ["--version"])) {
+    fail("Rust (cargo) not found. Install it from https://rustup.rs, then open a new terminal.");
+  }
+  if (process.platform === "darwin" && !capture("xcode-select", ["-p"])) {
+    fail("Xcode Command Line Tools not found (C compiler and libclang). Run: xcode-select --install");
+  }
+  if (process.platform === "linux") {
+    // Tauri's webview and tray, BLE (BlueZ over D-Bus) and the microphone (ALSA).
+    const packages = {
+      "webkit2gtk-4.1": "libwebkit2gtk-4.1-dev",
+      "ayatana-appindicator3-0.1|appindicator3-0.1": "libayatana-appindicator3-dev",
+      "librsvg-2.0": "librsvg2-dev",
+      "dbus-1": "libdbus-1-dev",
+      alsa: "libasound2-dev",
+    };
+    const apt = (list) =>
+      `On Debian/Ubuntu: sudo apt install ${list.join(" ")}\n` +
+      "      (other distributions: the matching -devel packages, see https://v2.tauri.app/start/prerequisites/)";
+    if (!capture("pkg-config", ["--version"])) {
+      fail(`pkg-config not found. ${apt(["pkg-config", "build-essential", ...Object.values(packages)])}`);
+    }
+    const missing = Object.entries(packages)
+      .filter(([modules]) => !modules.split("|").some((m) => capture("pkg-config", ["--exists", m]) !== null))
+      .map(([, pkg]) => pkg);
+    if (missing.length) fail(`Missing system libraries for the desktop app. ${apt(missing)}`);
+  }
+}
+
 function ensureModel() {
   const models = path.join(srcTauri, "resources", "models");
   if (existsSync(models) && readdirSync(models).length > 0) return;
-  const python = process.platform === "win32" ? "python" : "python3";
-  run(python, [path.join(repo, "tools", "fetch_models.py")], { cwd: repo });
+  runPython([path.join(repo, "tools", "fetch_models.py")], { cwd: repo });
 }
 
 function ensureBuildDirs() {
@@ -86,13 +151,106 @@ function ensureBuildDirs() {
     ? path.resolve(srcTauri, process.env.CARGO_TARGET_DIR)
     : path.join(srcTauri, "target");
   mkdirSync(path.join(targetDir, "debug", "deps"), { recursive: true });
-  if (!process.env.LIBCLANG_PATH && !existsSync(path.join(targetDir, "debug", "build"))) {
-    console.warn(
-      "[app] First build: sherpa-rs needs libclang. If it fails with \"Unable to find libclang\",\n" +
-        "      set LIBCLANG_PATH to a folder with libclang.dll (LLVM, or `pip install libclang --target <dir>`\n" +
-        "      gives <dir>/clang/native).",
-    );
+}
+
+// The per-user cache for what this script installs.
+function cacheDir() {
+  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA ?? os.homedir(), "cprec-dev");
+  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Caches", "cprec-dev");
+  return path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"), "cprec-dev");
+}
+
+// Does `dir` hold a libclang that clang-sys (bindgen) loads?
+function hasLibclang(dir) {
+  let names;
+  try {
+    names = dir ? readdirSync(dir) : [];
+  } catch {
+    return false;
   }
+  const pattern =
+    process.platform === "win32"
+      ? /^(lib)?clang\.dll$/i
+      : process.platform === "darwin"
+        ? /^libclang\.dylib$/
+        : /^libclang(-\d+(\.\d+)*)?\.so(\.\d+)*$/;
+  return names.some((n) => pattern.test(n));
+}
+
+function subdirs(dir, pattern) {
+  try {
+    return readdirSync(dir)
+      .filter((n) => pattern.test(n))
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      .map((n) => path.join(dir, n));
+  } catch {
+    return [];
+  }
+}
+
+// Folders where an installed libclang usually is, newest LLVM first.
+function libclangCandidates() {
+  if (process.platform === "win32") {
+    const list = [path.join(process.env.ProgramFiles ?? "C:\\Program Files", "LLVM", "bin")];
+    for (const root of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]]) {
+      if (!root) continue;
+      for (const year of subdirs(path.join(root, "Microsoft Visual Studio"), /^\d{4}$/)) {
+        for (const edition of subdirs(year, /./)) {
+          list.push(path.join(edition, "VC", "Tools", "Llvm", "x64", "bin"));
+        }
+      }
+    }
+    return list;
+  }
+  if (process.platform === "darwin") {
+    const developer = capture("xcode-select", ["-p"]);
+    return [
+      developer && path.join(developer, "usr", "lib"), // Command Line Tools
+      developer && path.join(developer, "Toolchains", "XcodeDefault.xctoolchain", "usr", "lib"), // Xcode.app
+      "/Library/Developer/CommandLineTools/usr/lib",
+      "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib",
+      "/opt/homebrew/opt/llvm/lib",
+      "/usr/local/opt/llvm/lib",
+    ];
+  }
+  return [
+    capture("llvm-config", ["--libdir"]),
+    ...subdirs("/usr/lib", /^llvm-\d+$/).map((d) => path.join(d, "lib")),
+    ...subdirs("/usr/lib64", /^llvm\d*$/).map((d) => path.join(d, "lib")),
+    "/usr/lib/x86_64-linux-gnu",
+    "/usr/lib/aarch64-linux-gnu",
+    "/usr/lib64",
+    "/usr/lib",
+    "/usr/local/lib",
+  ];
+}
+
+// sherpa-rs runs bindgen, which loads libclang at build time. Uses
+// LIBCLANG_PATH if set, else an installed one (LLVM or Visual Studio on
+// Windows, Xcode tools or Homebrew LLVM on macOS, the distribution's on
+// Linux), else installs the `libclang` pip package once into the per-user
+// cache. Returns the folder to pass on as LIBCLANG_PATH.
+function findLibclang() {
+  if (process.env.LIBCLANG_PATH) return process.env.LIBCLANG_PATH;
+  const cache = path.join(cacheDir(), "libclang");
+  const cached = path.join(cache, "clang", "native");
+  const found = [...libclangCandidates(), cached].find(hasLibclang);
+  if (found) return found;
+
+  const hint =
+    process.platform === "win32"
+      ? "Install LLVM (https://github.com/llvm/llvm-project/releases)"
+      : process.platform === "darwin"
+        ? "Run xcode-select --install, or brew install llvm"
+        : "Install libclang (Debian/Ubuntu: sudo apt install libclang-dev; Fedora: sudo dnf install clang-devel)";
+  console.log(`[app] libclang not found (sherpa-rs needs it); installing the libclang pip package into ${cache}`);
+  const [command, pre] = python();
+  const args = [...pre, "-m", "pip", "install", "--disable-pip-version-check", "--quiet", "--upgrade", "libclang", "--target", cache];
+  const result = spawnSync(command, args, { stdio: "inherit" });
+  if (result.status !== 0 || !hasLibclang(cached)) {
+    fail(`Could not install libclang with pip. ${hint}, or set LIBCLANG_PATH to a folder that has it.`);
+  }
+  return cached;
 }
 
 function portFree(port) {
@@ -105,9 +263,11 @@ function portFree(port) {
 }
 
 const { port, sample, rest } = parseArgs(process.argv.slice(2));
+checkPrerequisites();
 ensureNodeModules();
 ensureModel();
 ensureBuildDirs();
+const libclang = findLibclang();
 if (!(await portFree(port))) {
   fail(`Port ${port} is in use (an earlier \`tauri dev\` or Vite?). Stop it or pick another: npm run app -- --port ${port + 10}`);
 }
@@ -124,7 +284,11 @@ console.log(`[app] tauri dev on http://localhost:${port}${sample ? " (sample dat
 const child = spawn(process.execPath, [tauri, "dev", ...configs, ...rest], {
   cwd: desktop,
   stdio: "inherit",
-  env: { ...process.env, CPREC_DEV_PORT: String(port) },
+  env: {
+    ...process.env,
+    CPREC_DEV_PORT: String(port),
+    ...(libclang ? { LIBCLANG_PATH: libclang } : {}),
+  },
 });
 child.on("exit", (code, signal) => process.exit(signal ? 1 : (code ?? 0)));
 for (const signal of ["SIGINT", "SIGTERM"]) {
