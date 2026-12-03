@@ -465,7 +465,7 @@ pub(crate) mod tests {
             let rest = &data[offset as usize..];
             let drop = self
                 .drop_next
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_ok();
             let send = if drop { &rest[..rest.len() / 2] } else { rest };
             use std::io::Write;
@@ -482,7 +482,7 @@ pub(crate) mod tests {
             let data = self.state.lock().unwrap().recs.get(id).ok_or_else(Self::not_found)?.data.clone();
             let bad = self
                 .bad_hash_next
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_ok();
             Ok(if bad { "0".repeat(64) } else { sha_hex(&data) })
         }

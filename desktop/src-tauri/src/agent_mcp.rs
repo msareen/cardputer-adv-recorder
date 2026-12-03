@@ -484,7 +484,8 @@ async fn download(State(core): State<Arc<AgentCore>>, UrlPath(ticket): UrlPath<S
     };
     match tower_http::services::ServeFile::new_with_mime(&path, &"audio/wav".parse().unwrap()).oneshot(req).await {
         Ok(resp) => resp.map(Body::new),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        // ServeFile's error type is Infallible: file errors arrive as Ok(404/500) responses.
+        Err(never) => match never {},
     }
 }
 
