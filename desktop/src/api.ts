@@ -206,6 +206,11 @@ export const api = {
     invoke<void>("rename_recording", { deviceId, id, name }),
   deleteFromDevice: (deviceId: string, id: string) =>
     invoke<void>("delete_from_device", { deviceId, id }),
+  /** Deletes library copies ("device/id"); with onDevice, also from the Cardputer first. Returns failures. */
+  deleteRecordings: (recordings: string[], onDevice: boolean) =>
+    invoke<{ recording: string; message: string }[]>("delete_recordings", { recordings, onDevice }),
+  /** Transcribes the given recordings ("device/id"), replacing existing transcripts. */
+  transcribeRecordings: (recordings: string[]) => invoke<void>("transcribe_recordings", { recordings }),
   /** Files or folders; each file becomes a WAV under the "Imported" device. */
   importRecordings: (paths: string[]) => invoke<ImportReport>("import_recordings", { paths }),
   importExtensions: () => invoke<string[]>("import_extensions"),

@@ -1012,3 +1012,101 @@ code.block {
 .warn-text {
   color: #ffb3b3;
 }
+
+/* Library multi-select and the delete dialog */
+.check {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  color: inherit;
+  font-size: 13px;
+}
+.check input[type="checkbox"],
+.rec-check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.rec-check {
+  opacity: 0.35;
+}
+.rec:hover .rec-check,
+.rec.selected .rec-check,
+.rec-check:focus-visible {
+  opacity: 1;
+}
+.rec.selected {
+  background: rgba(0, 191, 255, 0.06);
+}
+.rec.selected:hover,
+.rec.selected.active {
+  background: rgba(0, 191, 255, 0.1);
+  border-color: var(--line);
+}
+.select-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 10px;
+  margin: 0 0 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--bg);
+  color: var(--muted);
+}
+.select-bar.has-selection {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--text);
+}
+.select-bar .spacer {
+  flex: 1;
+}
+.select-bar button {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+.select-bar .check span {
+  min-width: 84px;
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 18, 20, 0.7);
+}
+.modal {
+  width: min(460px, calc(100vw - 48px));
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px 22px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.modal p {
+  margin: 8px 0 14px;
+}
+.modal .check {
+  align-items: flex-start;
+}
+.modal .check input {
+  margin-top: 2px;
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}

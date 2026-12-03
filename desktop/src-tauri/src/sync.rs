@@ -184,7 +184,7 @@ async fn sync_one<D: Device>(
         return Err(SyncError::BadId);
     }
 
-    let existing = target.db.lock().unwrap().get_recording(target.user_id, device_id, &entry.id)?;
+    let existing = target.db.lock().unwrap().get_recording_or_tombstone(target.user_id, device_id, &entry.id)?;
     if let Some(existing) = existing {
         let mut outcome = Outcome::Unchanged;
         if existing.name != entry.name {
@@ -596,6 +596,23 @@ pub(crate) mod tests {
         let report = run(&dev, &fx).await.unwrap();
         assert_eq!(report.downloaded, 1);
         assert_eq!(fx.rows().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn recording_deleted_from_the_library_is_not_downloaded_again() {
+        let fx = Fixture::new();
+        let dev = FakeDevice::default();
+        dev.add(ID1, "REC0001.WAV", audio(5_000, 1));
+        run(&dev, &fx).await.unwrap();
+        let row = fx.rows().remove(0);
+        fx.db.lock().unwrap().mark_recording_deleted(fx.user_id, &row.device_id, ID1, 1).unwrap();
+        assert!(fx.rows().is_empty());
+
+        // A full listing (cursor reset) still skips it.
+        fx.db.lock().unwrap().set_device_cursor(fx.user_id, &row.device_id, 0).unwrap();
+        let report = run(&dev, &fx).await.unwrap();
+        assert_eq!(report.downloaded, 0);
+        assert!(fx.rows().is_empty());
     }
 
     #[tokio::test]

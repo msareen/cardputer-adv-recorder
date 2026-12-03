@@ -60,6 +60,11 @@ function App() {
     setDevices(d);
   }, []);
 
+  // Stop playback when the playing recording leaves the library (deleted).
+  useEffect(() => {
+    setPlaying((p) => (p && !recordings.some((r) => r.id === p.id && r.deviceId === p.deviceId) ? null : p));
+  }, [recordings]);
+
   useEffect(() => {
     if (user) {
       refresh();

@@ -47,6 +47,57 @@ function ImportBanner({ status, onDismiss }: { status: ImportStatus; onDismiss: 
   );
 }
 
+/** Confirms deleting the selection. Only the library copy by default; the
+ *  device copy goes too only when the box is ticked. */
+function DeleteDialog({
+  items,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  items: Recording[];
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: (onDevice: boolean) => void;
+}) {
+  const [alsoDevice, setAlsoDevice] = useState(false);
+  const onDevice = items.filter((r) => r.onDevice).length;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && onCancel();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onCancel]);
+  const what = items.length === 1 ? `"${title(items[0])}"` : `${items.length} recordings`;
+  return (
+    <div className="modal-backdrop" onClick={() => !busy && onCancel()}>
+      <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <h3>Delete {what}?</h3>
+        <p className="muted">
+          This deletes the audio file{items.length === 1 ? "" : "s"} and any transcripts or summaries from your library on
+          this computer. A later sync will not download {items.length === 1 ? "it" : "them"} again.
+        </p>
+        {onDevice > 0 && (
+          <label className="check">
+            <input type="checkbox" checked={alsoDevice} disabled={busy} onChange={(e) => setAlsoDevice(e.target.checked)} />
+            <span>
+              Also delete from the Cardputer ({onDevice} still on the device)
+              <span className="muted small"> · the device must be in sync mode (press S)</span>
+            </span>
+          </label>
+        )}
+        <div className="modal-actions">
+          <button onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+          <button className="danger" autoFocus onClick={() => onConfirm(alsoDevice)} disabled={busy}>
+            {busy ? "Deleting…" : alsoDevice ? "Delete everywhere" : "Delete from library"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** What the Library shows: the list, one day, or one recording. */
 type View =
   | { kind: "list" }
@@ -80,6 +131,11 @@ export function Library({ recordings, playing, onPlay, onChanged, importStatus, 
   const [view, setView] = useState<View>({ kind: "list" });
   // Recording ref -> transcription state (queued / running with a fraction / failed).
   const [jobs, setJobs] = useState<Map<string, { state: string; fraction: number; error?: string }>>(new Map());
+  // Multi-select: "device/id" keys; `anchor` is the last clicked, for shift-click ranges.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     const status = onTranscribeStatus((e) =>
@@ -99,17 +155,22 @@ export function Library({ recordings, playing, onPlay, onChanged, importStatus, 
     };
   }, []);
 
+  /** Makes sure a speech model is installed; false if the user declined. */
+  async function ensureModel() {
+    if ((await api.transcribeSettings()).ready) return true;
+    const yes = await ask(
+      "Transcription needs a speech model. Download the default one (Whisper tiny.en, about 110 MB) now?",
+      { kind: "info" },
+    );
+    if (!yes) return false;
+    await api.downloadDefaultModel();
+    return true;
+  }
+
   async function transcribe(r: Recording) {
     setError("");
     try {
-      if (!(await api.transcribeSettings()).ready) {
-        const yes = await ask(
-          "Transcription needs a speech model. Download the default one (Whisper tiny.en, about 110 MB) now?",
-          { kind: "info" },
-        );
-        if (!yes) return;
-        await api.downloadDefaultModel();
-      }
+      if (!(await ensureModel())) return;
       await api.transcribeRecording(`${r.deviceId}/${r.id}`);
     } catch (e) {
       setError(errorText(e));
@@ -136,6 +197,16 @@ export function Library({ recordings, playing, onPlay, onChanged, importStatus, 
       unlisten.then((f) => f());
     };
   }, [loadAttributes, recordings]);
+
+  // Drop selected keys whose recording is gone (deleted, or a new account).
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const live = new Set(recordings.map((r) => `${r.deviceId}/${r.id}`));
+      const next = new Set([...prev].filter((k) => live.has(k)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [recordings]);
 
   const openRecording = (r: Recording, attrKind?: string, from: View = view) =>
     setView({ kind: "recording", key: `${r.deviceId}/${r.id}`, attrKind, from });
@@ -165,6 +236,88 @@ export function Library({ recordings, playing, onPlay, onChanged, importStatus, 
     }
     return byDevice;
   }, [recordings, query]);
+
+  // The visible recordings in display order, for shift-click and select all.
+  const visible = useMemo(() => {
+    const out: Recording[] = [];
+    for (const days of groups.values()) for (const items of days.values()) out.push(...items);
+    return out;
+  }, [groups]);
+  const selectedRecordings = useMemo(
+    () => recordings.filter((r) => selected.has(`${r.deviceId}/${r.id}`)),
+    [recordings, selected],
+  );
+  const allVisibleSelected = visible.length > 0 && visible.every((r) => selected.has(`${r.deviceId}/${r.id}`));
+
+  function toggleSelect(key: string, shift: boolean) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const keys = visible.map((r) => `${r.deviceId}/${r.id}`);
+      const from = anchor ? keys.indexOf(anchor) : -1;
+      const to = keys.indexOf(key);
+      if (shift && from >= 0 && to >= 0) {
+        // Range takes the state of the clicked row's new value.
+        const on = !prev.has(key);
+        for (const k of keys.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+          if (on) next.add(k);
+          else next.delete(k);
+        }
+      } else if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    setAnchor(key);
+  }
+
+  function toggleAllVisible() {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const r of visible) {
+        const k = `${r.deviceId}/${r.id}`;
+        if (allVisibleSelected) next.delete(k);
+        else next.add(k);
+      }
+      return next;
+    });
+  }
+
+  async function transcribeSelected() {
+    setError("");
+    try {
+      if (!(await ensureModel())) return;
+      await api.transcribeRecordings(selectedRecordings.map((r) => `${r.deviceId}/${r.id}`));
+      setSelected(new Set());
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  async function deleteSelected(onDevice: boolean) {
+    setDeleting(true);
+    setError("");
+    try {
+      const failures = await api.deleteRecordings(
+        selectedRecordings.map((r) => `${r.deviceId}/${r.id}`),
+        onDevice,
+      );
+      if (failures.length) {
+        const names = new Map(recordings.map((r) => [`${r.deviceId}/${r.id}`, title(r)]));
+        setError(
+          `${failures.length} not deleted (kept in the library): ` +
+            failures.map((f) => `${names.get(f.recording) ?? f.recording}: ${f.message}`).join("; "),
+        );
+        setSelected(new Set(failures.map((f) => f.recording)));
+      } else {
+        setSelected(new Set());
+      }
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setDeleting(false);
+      setConfirmDelete(false);
+      onChanged();
+    }
+  }
 
   async function saveRename(r: Recording) {
     try {
@@ -251,6 +404,32 @@ export function Library({ recordings, playing, onPlay, onChanged, importStatus, 
         </div>
       </header>
       {importStatus && <ImportBanner status={importStatus} onDismiss={onDismissImport} />}
+      {recordings.length > 0 && (
+        <div className={`select-bar ${selected.size ? "has-selection" : ""}`}>
+          <label className="check">
+            <input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} />
+            <span>{selected.size ? `${selected.size} selected` : "Select all"}</span>
+          </label>
+          {selected.size > 0 && (
+            <>
+              <button onClick={() => setSelected(new Set())}>Clear</button>
+              <span className="spacer" />
+              <button onClick={transcribeSelected}>Transcribe</button>
+              <button className="danger" onClick={() => setConfirmDelete(true)}>
+                Delete…
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {confirmDelete && selectedRecordings.length > 0 && (
+        <DeleteDialog
+          items={selectedRecordings}
+          busy={deleting}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={deleteSelected}
+        />
+      )}
       {error && (
         <div className="error" onClick={() => setError("")}>
           {error}
@@ -277,7 +456,15 @@ export function Library({ recordings, playing, onPlay, onChanged, importStatus, 
                 const key = `${r.deviceId}/${r.id}`;
                 const isPlaying = playing?.id === r.id && playing.deviceId === r.deviceId;
                 return (
-                  <div key={key} className={`rec ${isPlaying ? "active" : ""}`}>
+                  <div key={key} className={`rec ${isPlaying ? "active" : ""} ${selected.has(key) ? "selected" : ""}`}>
+                    <input
+                      type="checkbox"
+                      className="rec-check"
+                      title="Select (Shift+click for a range)"
+                      checked={selected.has(key)}
+                      onChange={() => {}}
+                      onClick={(e) => toggleSelect(key, e.shiftKey)}
+                    />
                     <button className="play" onClick={() => onPlay(r)} title="Play">
                       {isPlaying ? "■" : "▶"}
                     </button>

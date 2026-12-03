@@ -220,7 +220,10 @@ pub(crate) fn add_to_library(
             acked: true,
             on_device: false,
         };
-        db.lock().unwrap().insert_recording(user_id, &row).map_err(|e| e.to_string())?;
+        let db = db.lock().unwrap();
+        // Added again after being deleted from the library.
+        db.purge_recording_tombstone(user_id, entry.device_id, entry.id).map_err(|e| e.to_string())?;
+        db.insert_recording(user_id, &row).map_err(|e| e.to_string())?;
         Ok(row)
     })();
     if result.is_err() {
@@ -391,9 +394,17 @@ mod tests {
         assert_eq!(std::fs::read(&row.path).unwrap(), std::fs::read(&src).unwrap());
         assert_eq!(db.lock().unwrap().list_recordings(user).unwrap().len(), 1);
 
-        let again = import_paths(&db, user, &library, &[src], 2_000);
+        let again = import_paths(&db, user, &library, &[src.clone()], 2_000);
         assert!(again.imported.is_empty());
         assert!(again.skipped[0].reason.contains("already in the library"));
+
+        // Deleted from the library, then imported again: it comes back.
+        let id = row.id.clone();
+        db.lock().unwrap().mark_recording_deleted(user, IMPORT_DEVICE_ID, &id, 3_000).unwrap();
+        assert!(db.lock().unwrap().list_recordings(user).unwrap().is_empty());
+        let back = import_paths(&db, user, &library, &[src], 4_000);
+        assert_eq!(back.imported.len(), 1, "{:?}", back.skipped);
+        assert_eq!(db.lock().unwrap().list_recordings(user).unwrap().len(), 1);
     }
 
     #[test]

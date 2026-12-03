@@ -886,6 +886,132 @@ async fn delete_from_device(state: State<'_, AppState>, device_id: String, id: S
     state.db.lock().unwrap().set_recording_on_device(user.id, &device_id, &id, false).map_err(err)
 }
 
+/// One recording that `delete_recordings` could not delete.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteFailure {
+    recording: String,
+    message: String,
+}
+
+/// Deletes recordings ("device/id") from the library: the WAV, its
+/// attributes (transcripts, summaries...) and its row, which stays as a
+/// tombstone so the next sync does not download it again. With `on_device`,
+/// each recording still on a Cardputer is deleted there first (the device
+/// must be in sync mode); if that fails, the library copy is kept.
+/// Returns the recordings that failed.
+#[tauri::command]
+async fn delete_recordings(
+    state: State<'_, AppState>,
+    recordings: Vec<String>,
+    on_device: bool,
+) -> CmdResult<Vec<DeleteFailure>> {
+    let user = current_user(&state)?;
+    let mut failures = Vec::new();
+    let mut fail = |recording: &str, message: String| {
+        failures.push(DeleteFailure { recording: recording.to_string(), message });
+    };
+    let mut rows = Vec::new();
+    for reference in &recordings {
+        match state.agents.find_recording(user.id, reference) {
+            Ok(row) => rows.push(row),
+            Err(e) => fail(reference, e.to_string()),
+        }
+    }
+
+    if on_device {
+        // One connection per device.
+        let mut by_device: HashMap<String, Vec<RecordingRow>> = HashMap::new();
+        let mut local_only = Vec::new();
+        for row in rows {
+            if row.on_device && row.device_id != audio_import::IMPORT_DEVICE_ID && row.device_id != mic_record::MIC_DEVICE_ID {
+                by_device.entry(row.device_id.clone()).or_default().push(row);
+            } else {
+                local_only.push(row);
+            }
+        }
+        rows = local_only;
+        for (device_id, items) in by_device {
+            let deleted = delete_on_device(&state, &user, &device_id, &items).await;
+            for (row, result) in items.into_iter().zip(deleted) {
+                match result {
+                    Ok(()) => rows.push(row),
+                    Err(e) => fail(&agents::recording_ref(&row), e),
+                }
+            }
+        }
+    }
+
+    for row in rows {
+        let reference = agents::recording_ref(&row);
+        if let Err(e) = delete_local_copy(&state, &user, &row) {
+            fail(&reference, e);
+        }
+    }
+    Ok(failures)
+}
+
+/// Deletes `items` (all of one device) on that device; one result each.
+async fn delete_on_device(state: &AppState, user: &User, device_id: &str, items: &[RecordingRow]) -> Vec<Result<(), String>> {
+    let all = |e: String| items.iter().map(|_| Err(e.clone())).collect::<Vec<_>>();
+    let row = match state.db.lock().unwrap().get_device(user.id, device_id) {
+        Ok(Some(row)) => row,
+        Ok(None) => return all("Unknown device.".into()),
+        Err(e) => return all(e.to_string()),
+    };
+    let device = match device_client(state, user, &row) {
+        Ok(d) => d,
+        Err(e) => return all(e),
+    };
+    match device.info().await {
+        Ok(info) if info.device_id == device_id => {}
+        Ok(_) => return all("A different device answered at that address.".into()),
+        Err(_) => return all("Device not reachable. Press S on the Cardputer, or delete only the library copy.".into()),
+    }
+    let mut results = Vec::with_capacity(items.len());
+    for item in items {
+        let result = match device.delete(&item.id).await {
+            Ok(_) => Ok(()),
+            Err(e) if e.code() == Some("not_found") => Ok(()),
+            Err(e) if e.code() == Some("locked") => Err("Locked on the device.".to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        if result.is_ok() {
+            let _ = state.db.lock().unwrap().set_recording_on_device(user.id, device_id, &item.id, false);
+        }
+        results.push(result);
+    }
+    results
+}
+
+/// Removes a recording's WAV and attribute files and marks its row deleted.
+fn delete_local_copy(state: &AppState, user: &User, row: &RecordingRow) -> Result<(), String> {
+    let reference = agents::recording_ref(row);
+    let kinds: Vec<String> = state
+        .db
+        .lock()
+        .unwrap()
+        .list_attributes(user.id)
+        .map_err(err)?
+        .into_iter()
+        .filter(|a| a.scope == "recording" && a.target == reference)
+        .map(|a| a.kind)
+        .collect();
+    for kind in kinds {
+        state.agents.delete_attribute(None, user.id, "recording", &reference, &kind).map_err(err)?;
+    }
+    let path = Path::new(&row.path);
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Cannot delete {}: {e}", path.display())),
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir(dir); // only succeeds when the day folder is now empty
+    }
+    state.db.lock().unwrap().mark_recording_deleted(user.id, &row.device_id, &row.id, sync::now_ms()).map_err(err)
+}
+
 // --- agent access (local MCP server) ---------------------------------------------
 
 fn mcp_port(state: &AppState) -> u16 {
@@ -1165,6 +1291,10 @@ fn spawn_transcription(app: &AppHandle, user: User, rows: Vec<db::RecordingRow>,
             let principal = agents::Principal { user: user.clone(), token_id: 0, token_name: "app (sherpa-onnx)".to_string(), can_write: true };
             for row in rows {
                 let reference = agents::recording_ref(&row);
+                if agents.find_recording(user.id, &reference).is_err() {
+                    status(&reference, "done", None); // deleted from the library while queued
+                    continue;
+                }
                 let already = agents.read_attribute(user.id, "recording", &reference, "transcript").is_ok();
                 if already && !force {
                     status(&reference, "done", None);
@@ -1237,6 +1367,23 @@ fn transcribe_recording(app: AppHandle, state: State<'_, AppState>, recording: S
     let row = state.agents.find_recording(user.id, &recording).map_err(err)?;
     state.transcribe.failed.lock().unwrap().remove(&agents::recording_ref(&row));
     spawn_transcription(&app, user, vec![row], true);
+    Ok(())
+}
+
+/// Transcribes the selected recordings (also replaces existing transcripts).
+#[tauri::command]
+fn transcribe_recordings(app: AppHandle, state: State<'_, AppState>, recordings: Vec<String>) -> CmdResult<()> {
+    let user = current_user(&state)?;
+    if !transcribe_settings_for(&state).ready {
+        return Err("Speech model not set up. Choose a sherpa-onnx Whisper folder in Settings.".to_string());
+    }
+    let mut rows = Vec::with_capacity(recordings.len());
+    for reference in &recordings {
+        let row = state.agents.find_recording(user.id, reference).map_err(err)?;
+        state.transcribe.failed.lock().unwrap().remove(&agents::recording_ref(&row));
+        rows.push(row);
+    }
+    spawn_transcription(&app, user, rows, true);
     Ok(())
 }
 
@@ -1373,6 +1520,8 @@ pub fn run() {
             list_recordings,
             rename_recording,
             delete_from_device,
+            delete_recordings,
+            transcribe_recordings,
             import_recordings,
             import_extensions,
             mic_start,

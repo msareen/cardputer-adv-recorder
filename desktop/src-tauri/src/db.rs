@@ -216,6 +216,18 @@ impl Db {
                  PRAGMA user_version = 3;",
             )?;
         }
+        if version < 4 {
+            // Library delete: the row stays as a tombstone (deleted_ms set)
+            // so sync does not download the recording again.
+            let has_deleted = self
+                .conn
+                .prepare("SELECT 1 FROM pragma_table_info('recordings') WHERE name = 'deleted_ms'")?
+                .exists([])?;
+            if !has_deleted {
+                self.conn.execute_batch("ALTER TABLE recordings ADD COLUMN deleted_ms INTEGER;")?;
+            }
+            self.conn.execute_batch("PRAGMA user_version = 4;")?;
+        }
         Ok(())
     }
 
@@ -445,7 +457,20 @@ impl Db {
 
     // --- recordings ----------------------------------------------------
 
+    /// A recording in the library (not one deleted from it).
     pub fn get_recording(&self, user_id: i64, device_id: &str, id: &str) -> DbResult<Option<RecordingRow>> {
+        self.conn
+            .query_row(
+                "SELECT * FROM recordings WHERE user_id = ?1 AND device_id = ?2 AND id = ?3 AND deleted_ms IS NULL",
+                params![user_id, device_id, id],
+                recording_from_row,
+            )
+            .optional()
+    }
+
+    /// Like `get_recording`, but also finds one deleted from the library:
+    /// sync uses it so a deleted recording is not downloaded again.
+    pub fn get_recording_or_tombstone(&self, user_id: i64, device_id: &str, id: &str) -> DbResult<Option<RecordingRow>> {
         self.conn
             .query_row(
                 "SELECT * FROM recordings WHERE user_id = ?1 AND device_id = ?2 AND id = ?3",
@@ -455,9 +480,29 @@ impl Db {
             .optional()
     }
 
+    /// Marks a recording deleted from the library. The row stays so sync
+    /// skips it; the caller removes the file.
+    pub fn mark_recording_deleted(&self, user_id: i64, device_id: &str, id: &str, now_ms: i64) -> DbResult<()> {
+        self.conn.execute(
+            "UPDATE recordings SET deleted_ms = ?4 WHERE user_id = ?1 AND device_id = ?2 AND id = ?3",
+            params![user_id, device_id, id, now_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets a deleted recording, so the same audio can be added again
+    /// (an import or a recording made here).
+    pub fn purge_recording_tombstone(&self, user_id: i64, device_id: &str, id: &str) -> DbResult<()> {
+        self.conn.execute(
+            "DELETE FROM recordings WHERE user_id = ?1 AND device_id = ?2 AND id = ?3 AND deleted_ms IS NOT NULL",
+            params![user_id, device_id, id],
+        )?;
+        Ok(())
+    }
+
     pub fn list_recordings(&self, user_id: i64) -> DbResult<Vec<RecordingRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT * FROM recordings WHERE user_id = ?1
+            "SELECT * FROM recordings WHERE user_id = ?1 AND deleted_ms IS NULL
              ORDER BY CASE WHEN created_ms > 0 THEN created_ms ELSE synced_at END DESC",
         )?;
         let rows = stmt.query_map(params![user_id], recording_from_row)?;
