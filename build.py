@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -175,6 +176,36 @@ def build_firmware(ver: str, tests: bool) -> list[Path]:
 # --- desktop --------------------------------------------------------------------
 
 
+def check_rust_version() -> None:
+    """Warns up front when rustc is older than Cargo.toml's rust-version (the
+    single source for the minimum), before the firmware build takes minutes."""
+    m = re.search(r'(?m)^rust-version\s*=\s*"([^"]+)"', (TAURI / "Cargo.toml").read_text(encoding="utf-8"))
+    rustc = which("rustc")
+    if not m or not rustc:
+        return  # build_desktop reports a missing cargo
+    try:
+        out = subprocess.run([rustc, "--version"], capture_output=True, text=True).stdout
+    except OSError:
+        return
+    found = re.match(r"rustc (\d+(?:\.\d+)*)", out)
+    if not found:
+        return
+
+    def parts(v: str) -> list[int]:
+        return [int(x) for x in v.split(".")]
+
+    a, b = parts(found.group(1)), parts(m.group(1))
+    width = max(len(a), len(b))
+    if a + [0] * (width - len(a)) < b + [0] * (width - len(b)):
+        print(
+            f"\nWARNING: rustc {found.group(1)} is older than the {m.group(1)} the desktop app needs "
+            "(rust-version in desktop/src-tauri/Cargo.toml).\n"
+            "         The desktop build will fail. Update it with: rustup update stable\n",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def build_desktop(tests: bool, installer: bool, universal: bool) -> list[Path]:
     npm = which("npm")
     cargo = which("cargo")
@@ -307,6 +338,8 @@ def main() -> None:
     args = parser.parse_args()
 
     started = time.time()
+    if not args.skip_desktop:
+        check_rust_version()
     ver = version()
     log(f"Release {ver} -> {DIST}")
     if DIST.exists():

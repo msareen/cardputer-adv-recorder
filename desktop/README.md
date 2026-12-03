@@ -33,7 +33,8 @@ npm run build          # type-check and build the frontend only
 cd src-tauri && cargo test     # engine, store, auth and protocol tests
 ```
 
-Needs Node, Rust and Python 3 on every system, plus:
+Needs Node, Rust 1.100 or newer (`rust-version` in `src-tauri/Cargo.toml`;
+`rustup update stable`) and Python 3 on every system, plus:
 
 - Windows: WebView2 (built into Windows 10/11) and the Visual Studio C++ build
   tools.
