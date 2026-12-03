@@ -280,7 +280,7 @@ where
                         (v * i16::MAX as f32) as i16
                     })
                     .collect();
-                let _ = peak.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+                let _ = peak.try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
                     (max > f32::from_bits(old)).then_some(max.to_bits())
                 });
                 let _ = tx.send(block);

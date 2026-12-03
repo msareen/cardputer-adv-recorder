@@ -17,7 +17,7 @@
 // to `tauri dev`.
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -109,12 +109,35 @@ function runPython(args, options) {
   run(command, [...pre, ...args], options);
 }
 
+// Warns up front when rustc is older than Cargo.toml's rust-version (the
+// single source for the minimum), instead of letting cargo stop later.
+function checkRustVersion() {
+  const toml = readFileSync(path.join(srcTauri, "Cargo.toml"), "utf8");
+  const wanted = toml.match(/^rust-version\s*=\s*"([^"]+)"/m)?.[1];
+  const found = capture("rustc", ["--version"])?.match(/^rustc (\d+(?:\.\d+)*)/)?.[1];
+  if (!wanted || !found) return;
+  const parts = (v) => v.split(".").map(Number);
+  const [a, b] = [parts(found), parts(wanted)];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff > 0) return;
+    if (diff < 0) {
+      console.warn(
+        `\n[app] WARNING: rustc ${found} is older than the ${wanted} this app needs (rust-version in src-tauri/Cargo.toml).\n` +
+          "      The build will fail. Update it with: rustup update stable\n",
+      );
+      return;
+    }
+  }
+}
+
 // Tools `tauri dev` needs that npm cannot install. Stops with the command
 // that fixes each one, before a long build fails less clearly.
 function checkPrerequisites() {
   if (!capture("cargo", ["--version"])) {
     fail("Rust (cargo) not found. Install it from https://rustup.rs, then open a new terminal.");
   }
+  checkRustVersion();
   if (process.platform === "darwin" && !capture("xcode-select", ["-p"])) {
     fail("Xcode Command Line Tools not found (C compiler and libclang). Run: xcode-select --install");
   }
